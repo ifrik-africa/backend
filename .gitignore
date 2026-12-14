@@ -1,0 +1,13 @@
+# Build
+target/
+
+# Secrets et données locales : jamais versionnés
+.env
+data/
+
+# IDE et système
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db

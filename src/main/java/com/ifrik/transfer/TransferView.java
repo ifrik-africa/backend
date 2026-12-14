@@ -1,0 +1,56 @@
+package com.ifrik.transfer;
+
+import com.ifrik.collection.PayoutMethod;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * Détail d'un transfert. Côté client, le journal ne contient que les entrées visibles du client et l'auteur est
+ * montré comme YOU ou IFRIK. Côté opérateur : en plus le client, les notes internes et l'auteur réel.
+ */
+public record TransferView(
+        UUID id,
+        String reference,
+        String originCountry,
+        String destinationCountry,
+        long amountXaf,
+        int feeRateBp,
+        long feeXaf,
+        long totalXaf,
+        boolean feesIndicative,
+        TransferStatus status,
+        String statusReason,
+        boolean refundRequired,
+        String refundNotice,
+        Beneficiary beneficiary,
+        List<DepositProofView> depositProofs,
+        List<TimelineEntry> timeline,
+        boolean receiptAvailable,
+        Instant paidAt,
+        Instant createdAt,
+        Instant updatedAt,
+        Long version,
+        Sender sender,
+        List<String> availableActions) {
+
+    public static final String REFUND_NOTICE = "Remboursement à prévoir (simulé).";
+
+    public record Beneficiary(String fullName, String phone, String country, PayoutMethod payoutMethod,
+            Map<String, Object> payoutDetails) {
+    }
+
+    /**
+     * {@code type} : CREATED, STATUS_CHANGED, PROOF_SUBMITTED, PROOF_ACCEPTED, PROOF_REFUSED ou NOTE.
+     * {@code actor} : côté client YOU ou IFRIK ; côté back-office CLIENT, STAFF ou SYSTEM. {@code actorUserId},
+     * {@code actorName} et {@code visibility} (CLIENT ou INTERNAL) ne sont remplis que pour le back-office.
+     */
+    public record TimelineEntry(long id, String type, TransferStatus fromStatus, TransferStatus toStatus,
+            String message, String actor, UUID actorUserId, String actorName, String visibility, Instant createdAt) {
+    }
+
+    /** Rempli pour le back-office seulement. */
+    public record Sender(UUID userId, String displayName, String email, String phone, String kycStatus) {
+    }
+}

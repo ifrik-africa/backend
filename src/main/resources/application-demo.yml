@@ -1,0 +1,10 @@
+# Profil « demo » : jeu de données fictives du cahier des charges, et remise à zéro si elle est activée.
+# Les mots de passe des comptes démo n'ont AUCUNE valeur par défaut : l'API refuse de démarrer s'il en manque un.
+ifrik:
+  transfer:
+    reference-prefix: ${IFRIK_TRANSFER_REFERENCE_PREFIX:IFK-DEMO}
+  demo:
+    client-password: ${IFRIK_DEMO_CLIENT_PASSWORD:}
+    operator-password: ${IFRIK_DEMO_OPERATOR_PASSWORD:}
+    admin-password: ${IFRIK_DEMO_ADMIN_PASSWORD:}
+    reset-enabled: ${IFRIK_DEMO_RESET_ENABLED:false}
