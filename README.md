@@ -72,6 +72,12 @@ $env:IFRIK_TEST_DB_URL = "jdbc:postgresql://localhost:5432/ifrik_test"; $env:IFR
 
 Ils couvrent : les frontières entre modules, les matrices complètes de transitions KYC et transfert, le calcul des frais, l'authentification (rotation et vol de jeton), le KYC, les transferts de bout en bout (scénarios S1 et S4, idempotence en concurrence, conflits de version, remboursement à prévoir, notifications sans doublon) et le profil démo (jeu de données et remise à zéro).
 
+## Publier l'image Docker
+
+Le workflow GitHub Actions **Publish backend image** se lance uniquement manuellement. Dans **Actions**, sélectionner ce workflow, cliquer sur **Run workflow**, choisir la branche et saisir un tag d'image (par exemple `v1.0.0`), puis lancer l'exécution. Le workflow doit être présent sur la branche par défaut pour apparaître dans Actions.
+
+Les tests applicatifs et les tests de démo tournent séparément pour isoler leurs bases. Si les deux réussissent, l'image de la branche choisie est construite et publiée sur `ghcr.io/ifrik-africa/backend` avec le tag demandé et un tag `sha-<commit court>`. Réutiliser un tag peut remplacer l'image associée. La publication utilise le `GITHUB_TOKEN` fourni par Actions avec le droit d'écriture sur les packages ; la visibilité du package se règle dans GitHub Packages.
+
 ## Carte de l'API (`/api/v1`)
 
 | Domaine | Endpoints | Rôle |
