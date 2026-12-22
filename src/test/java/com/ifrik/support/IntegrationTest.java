@@ -4,10 +4,6 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.KeyPair;
-import java.security.KeyPairGenerator;
-import java.security.NoSuchAlgorithmException;
-import java.util.Base64;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -18,7 +14,8 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 /**
- * Base des tests d'intégration : vraie base PostgreSQL migrée par Flyway, API appelée par MockMvc avec de vrais jetons.
+ * Base des tests d'intégration : vraie base PostgreSQL migrée par Flyway, API appelée par MockMvc avec de vrais jetons
+ * signés par un Keycloak simulé.
  *
  * Par défaut la base vient de Testcontainers (postgres:19-alpine, Docker requis). Si la variable IFRIK_TEST_DB_URL
  * est définie (ainsi que IFRIK_TEST_DB_USER et IFRIK_TEST_DB_PASSWORD), cette base existante est utilisée à la place :
@@ -30,7 +27,6 @@ public abstract class IntegrationTest {
 
     private static final String EXTERNAL_URL = System.getenv("IFRIK_TEST_DB_URL");
     private static final PostgreSQLContainer POSTGRES;
-    private static final KeyPair JWT_KEYS;
     private static final Path STORAGE_DIR;
 
     static {
@@ -41,12 +37,7 @@ public abstract class IntegrationTest {
             POSTGRES = null;
         }
         try {
-            KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
-            generator.initialize(2048);
-            JWT_KEYS = generator.generateKeyPair();
             STORAGE_DIR = Files.createTempDirectory("ifrik-test-files");
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
@@ -63,10 +54,7 @@ public abstract class IntegrationTest {
             registry.add("spring.datasource.username", () -> env("IFRIK_TEST_DB_USER", "ifrik"));
             registry.add("spring.datasource.password", () -> env("IFRIK_TEST_DB_PASSWORD", ""));
         }
-        Base64.Encoder b64 = Base64.getEncoder();
-        registry.add("ifrik.jwt.private-key", () -> b64.encodeToString(JWT_KEYS.getPrivate().getEncoded()));
-        registry.add("ifrik.jwt.public-key", () -> b64.encodeToString(JWT_KEYS.getPublic().getEncoded()));
-        registry.add("ifrik.jwt.refresh-grace-period", () -> "0s");
+        registry.add("ifrik.identity.client-secret", () -> "secret-de-test");
         registry.add("ifrik.storage.dir", STORAGE_DIR::toString);
     }
 

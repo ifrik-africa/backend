@@ -22,32 +22,53 @@ import org.junit.jupiter.api.Test;
 /** Matrice complète : chaque statut croisé avec chaque action et chaque rôle (ADR 0002, AC-10 et AC-12). */
 class TransferTransitionsTest {
 
-    private record Key(TransferStatus from, TransferAction action, boolean staff) {
+    private record Key(TransferStatus from, TransferAction action, Side side) {
+    }
+
+    private enum Side {
+        CLIENT,
+        STAFF,
+        AGENT,
+        NONE
+    }
+
+    private static Side side(Role role) {
+        return switch (role) {
+            case CLIENT -> Side.CLIENT;
+            case OPERATOR, ADMIN -> Side.STAFF;
+            case AGENT -> Side.AGENT;
+            case SUPER_PARTNER -> Side.NONE;
+        };
     }
 
     /** Table attendue, recopiée de l'ADR 0002 « Cycle du transfert ». */
     private static final Map<Key, TransferStatus> EXPECTED = new HashMap<>();
 
     static {
-        allow(PENDING_DEPOSIT, TransferAction.SUBMIT_PROOF, false, PROOF_SUBMITTED);
-        allow(DEPOSIT_TO_COMPLETE, TransferAction.SUBMIT_PROOF, false, PROOF_SUBMITTED);
-        allow(PROOF_SUBMITTED, TransferAction.CONFIRM_DEPOSIT, true, DEPOSIT_CONFIRMED);
-        allow(PROOF_SUBMITTED, TransferAction.REJECT_DEPOSIT, true, DEPOSIT_TO_COMPLETE);
-        allow(DEPOSIT_CONFIRMED, TransferAction.START_PROCESSING, true, PROCESSING);
-        allow(PROCESSING, TransferAction.MARK_PAID, true, PAID);
-        allow(PENDING_DEPOSIT, TransferAction.CANCEL, false, CANCELLED);
+        allow(PENDING_DEPOSIT, TransferAction.SUBMIT_PROOF, Side.CLIENT, PROOF_SUBMITTED);
+        allow(DEPOSIT_TO_COMPLETE, TransferAction.SUBMIT_PROOF, Side.CLIENT, PROOF_SUBMITTED);
+        allow(PROOF_SUBMITTED, TransferAction.CONFIRM_DEPOSIT, Side.STAFF, DEPOSIT_CONFIRMED);
+        allow(PROOF_SUBMITTED, TransferAction.REJECT_DEPOSIT, Side.STAFF, DEPOSIT_TO_COMPLETE);
+        allow(DEPOSIT_CONFIRMED, TransferAction.START_PROCESSING, Side.STAFF, PROCESSING);
+        allow(PROCESSING, TransferAction.MARK_PAID, Side.STAFF, PAID);
+        allow(PENDING_DEPOSIT, TransferAction.AGENCY_CASH_IN, Side.AGENT, DEPOSIT_CONFIRMED);
+        allow(DEPOSIT_TO_COMPLETE, TransferAction.AGENCY_CASH_IN, Side.AGENT, DEPOSIT_CONFIRMED);
+        allow(PROCESSING, TransferAction.AGENCY_CASH_OUT, Side.AGENT, PAID);
+        allow(PENDING_DEPOSIT, TransferAction.WALLET_PAY, Side.CLIENT, DEPOSIT_CONFIRMED);
+        allow(DEPOSIT_TO_COMPLETE, TransferAction.WALLET_PAY, Side.CLIENT, DEPOSIT_CONFIRMED);
+        allow(PENDING_DEPOSIT, TransferAction.CANCEL, Side.CLIENT, CANCELLED);
         for (TransferStatus s : new TransferStatus[] {PENDING_DEPOSIT, PROOF_SUBMITTED, DEPOSIT_TO_COMPLETE,
                 DEPOSIT_CONFIRMED}) {
-            allow(s, TransferAction.CANCEL, true, CANCELLED);
+            allow(s, TransferAction.CANCEL, Side.STAFF, CANCELLED);
         }
         for (TransferStatus s : new TransferStatus[] {PENDING_DEPOSIT, PROOF_SUBMITTED, DEPOSIT_TO_COMPLETE,
                 DEPOSIT_CONFIRMED, PROCESSING}) {
-            allow(s, TransferAction.REJECT, true, REJECTED);
+            allow(s, TransferAction.REJECT, Side.STAFF, REJECTED);
         }
     }
 
-    private static void allow(TransferStatus from, TransferAction action, boolean staff, TransferStatus to) {
-        EXPECTED.put(new Key(from, action, staff), to);
+    private static void allow(TransferStatus from, TransferAction action, Side side, TransferStatus to) {
+        EXPECTED.put(new Key(from, action, side), to);
     }
 
     @Test
@@ -56,7 +77,7 @@ class TransferTransitionsTest {
         for (TransferStatus from : TransferStatus.values()) {
             for (TransferAction action : TransferAction.values()) {
                 for (Role role : Role.values()) {
-                    TransferStatus expected = EXPECTED.get(new Key(from, action, role.isStaff()));
+                    TransferStatus expected = EXPECTED.get(new Key(from, action, side(role)));
                     if (expected == null) {
                         assertThatThrownBy(() -> TransferTransitions.next(from, action, role))
                                 .as("%s %s par %s doit être refusé", from, action, role)
@@ -73,7 +94,7 @@ class TransferTransitionsTest {
                 }
             }
         }
-        assertThat(checked).isEqualTo(TransferStatus.values().length * TransferAction.values().length * 3);
+        assertThat(checked).isEqualTo(TransferStatus.values().length * TransferAction.values().length * Role.values().length);
     }
 
     @Test
@@ -98,7 +119,7 @@ class TransferTransitionsTest {
     @Test
     void clientActionsAreListedForTheScreen() {
         assertThat(TransferTransitions.allowedActions(PENDING_DEPOSIT, Role.CLIENT))
-                .containsExactlyInAnyOrder("SUBMIT_PROOF", "CANCEL");
+                .containsExactlyInAnyOrder("SUBMIT_PROOF", "WALLET_PAY", "CANCEL");
         assertThat(TransferTransitions.allowedActions(PROOF_SUBMITTED, Role.OPERATOR))
                 .containsExactlyInAnyOrder("CONFIRM_DEPOSIT", "REJECT_DEPOSIT", "CANCEL", "REJECT");
     }

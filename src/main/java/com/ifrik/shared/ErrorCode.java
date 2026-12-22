@@ -8,10 +8,9 @@ import org.springframework.http.HttpStatus;
  */
 public enum ErrorCode {
     VALIDATION_ERROR(HttpStatus.BAD_REQUEST, "Certaines données sont invalides."),
-    INVALID_CREDENTIALS(HttpStatus.UNAUTHORIZED, "Identifiant ou mot de passe incorrect."),
     UNAUTHENTICATED(HttpStatus.UNAUTHORIZED, "Veuillez vous connecter."),
-    INVALID_REFRESH_TOKEN(HttpStatus.UNAUTHORIZED, "Session expirée, veuillez vous reconnecter."),
     ACCESS_DENIED(HttpStatus.FORBIDDEN, "Vous n'avez pas accès à cette action."),
+    AGENCY_SUSPENDED(HttpStatus.FORBIDDEN, "Cette agence est suspendue."),
     KYC_NOT_VALIDATED(HttpStatus.FORBIDDEN, "Finalisez la vérification de votre identité pour créer un transfert."),
     RESOURCE_NOT_FOUND(HttpStatus.NOT_FOUND, "Ressource introuvable."),
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "Méthode non autorisée sur cette ressource."),
@@ -34,7 +33,17 @@ public enum ErrorCode {
     FILE_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE, "Le fichier dépasse la taille maximale autorisée."),
     UNSUPPORTED_FILE_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Formats acceptés : JPEG, PNG, PDF."),
     UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Type de contenu de la requête non pris en charge."),
-    TOO_MANY_ATTEMPTS(HttpStatus.TOO_MANY_REQUESTS, "Trop de tentatives. Réessayez plus tard."),
+    INSUFFICIENT_UV(HttpStatus.UNPROCESSABLE_CONTENT, "Le solde UV est insuffisant pour cette opération."),
+    INSUFFICIENT_FUNDS(HttpStatus.UNPROCESSABLE_CONTENT, "Votre solde est insuffisant pour cette opération."),
+    LIMIT_EXCEEDED(HttpStatus.UNPROCESSABLE_CONTENT, "Le plafond du portefeuille est atteint."),
+    WALLET_NOT_ACTIVATED(HttpStatus.CONFLICT, "Activez d'abord votre portefeuille."),
+    WALLET_SUSPENDED(HttpStatus.FORBIDDEN, "Ce portefeuille est suspendu. Contactez IFRIK."),
+    INVALID_PIN(HttpStatus.UNPROCESSABLE_CONTENT, "Code PIN incorrect."),
+    PIN_BLOCKED(HttpStatus.CONFLICT, "Code PIN bloqué après 3 erreurs. Contactez IFRIK."),
+    PIN_NOT_SET(HttpStatus.CONFLICT, "Choisissez un nouveau code PIN."),
+    INVALID_PICKUP_CODE(HttpStatus.UNPROCESSABLE_CONTENT, "Code de retrait incorrect."),
+    PICKUP_CODE_LOCKED(HttpStatus.CONFLICT, "Trop de codes incorrects : ce retrait doit être traité par IFRIK."),
+    IDENTITY_PROVIDER_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "Le service de connexion est indisponible. Réessayez plus tard."),
     INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Une erreur inattendue est survenue.");
 
     private final HttpStatus status;

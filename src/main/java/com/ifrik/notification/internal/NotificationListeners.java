@@ -1,8 +1,10 @@
 package com.ifrik.notification.internal;
 
+import com.ifrik.agency.UvEvents;
 import com.ifrik.kyc.KycEvents;
 import com.ifrik.notification.NotificationType;
 import com.ifrik.transfer.TransferEvents;
+import com.ifrik.wallet.WalletNotice;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -80,6 +82,32 @@ class NotificationListeners {
         notifications.notify(e.eventId(), e.senderUserId(), NotificationType.TRANSFER_REJECTED,
                 params("transferId", e.transferId(), "reference", e.reference(), "reason", e.reason(),
                         "refundRequired", e.refundRequired()));
+    }
+
+    @ApplicationModuleListener
+    void on(UvEvents.UvRequestDecided e) {
+        notifications.notify(e.eventId(), e.managerUserId(),
+                e.approved() ? NotificationType.UV_REQUEST_APPROVED : NotificationType.UV_REQUEST_REJECTED,
+                params("uvRequestId", e.requestId(), "amountXaf", e.amountXaf(), "reason", e.reason()));
+    }
+
+    @ApplicationModuleListener
+    void on(UvEvents.UvReceived e) {
+        notifications.notify(e.eventId(), e.managerUserId(), NotificationType.UV_RECEIVED,
+                params("amountXaf", e.amountXaf()));
+    }
+
+    @ApplicationModuleListener
+    void on(UvEvents.UvBalanceLow e) {
+        notifications.notify(e.eventId(), e.recipientUserId(), NotificationType.UV_BALANCE_LOW,
+                params("agencyCode", e.agencyCode(), "balanceXaf", e.balanceXaf()));
+    }
+
+    @ApplicationModuleListener
+    void on(WalletNotice e) {
+        notifications.notify(e.eventId(), e.recipientUserId(), NotificationType.valueOf("WALLET_" + e.kind()),
+                params("amountXaf", e.amountXaf(), "counterparty", e.counterparty(), "withdrawalId",
+                        e.withdrawalId()));
     }
 
     /** Paires clé, valeur ; les valeurs nulles sont omises et les UUID écrits en texte. */

@@ -8,7 +8,8 @@ import java.util.UUID;
 
 /**
  * Détail d'un transfert. Côté client, le journal ne contient que les entrées visibles du client et l'auteur est
- * montré comme YOU ou IFRIK. Côté opérateur : en plus le client, les notes internes et l'auteur réel.
+ * montré comme YOU ou IFRIK. {@code pickupCode} est le code
+ * secret à donner au bénéficiaire d'un retrait en espèces. Côté opérateur : en plus le client, les notes internes et l'auteur réel.
  */
 public record TransferView(
         UUID id,
@@ -25,6 +26,7 @@ public record TransferView(
         boolean refundRequired,
         String refundNotice,
         Beneficiary beneficiary,
+        String pickupCode,
         List<DepositProofView> depositProofs,
         List<TimelineEntry> timeline,
         boolean receiptAvailable,
@@ -43,7 +45,7 @@ public record TransferView(
 
     /**
      * {@code type} : CREATED, STATUS_CHANGED, PROOF_SUBMITTED, PROOF_ACCEPTED, PROOF_REFUSED ou NOTE.
-     * {@code actor} : côté client YOU ou IFRIK ; côté back-office CLIENT, STAFF ou SYSTEM. {@code actorUserId},
+     * {@code actor} : côté client YOU ou IFRIK ; côté back-office CLIENT, STAFF, AGENCY ou SYSTEM. {@code actorUserId},
      * {@code actorName} et {@code visibility} (CLIENT ou INTERNAL) ne sont remplis que pour le back-office.
      */
     public record TimelineEntry(long id, String type, TransferStatus fromStatus, TransferStatus toStatus,

@@ -22,9 +22,6 @@ class AppUser extends AuditedEntity {
     @Column(name = "display_name", nullable = false, length = 120)
     private String displayName;
 
-    @Column(name = "password_hash", nullable = false, length = 100)
-    private String passwordHash;
-
     @Enumerated(EnumType.STRING)
     @Column(name = "role", nullable = false, length = 20)
     private Role role;
@@ -38,12 +35,12 @@ class AppUser extends AuditedEntity {
     protected AppUser() {
     }
 
-    AppUser(String email, String phone, String displayName, String passwordHash, Role role, UUID createdBy) {
-        super(UUID.randomUUID());
+    /** {@code id} est celui du compte chez le fournisseur d'identité (le sub des jetons). */
+    AppUser(UUID id, String email, String phone, String displayName, Role role, UUID createdBy) {
+        super(id);
         this.email = email;
         this.phone = phone;
         this.displayName = displayName;
-        this.passwordHash = passwordHash;
         this.role = role;
         this.enabled = true;
         this.createdBy = createdBy;
@@ -59,10 +56,6 @@ class AppUser extends AuditedEntity {
 
     String getDisplayName() {
         return displayName;
-    }
-
-    String getPasswordHash() {
-        return passwordHash;
     }
 
     Role getRole() {

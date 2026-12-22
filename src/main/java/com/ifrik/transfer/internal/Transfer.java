@@ -81,6 +81,9 @@ class Transfer extends AuditedEntity {
     @Column(name = "payout_details", nullable = false, updatable = false, columnDefinition = "jsonb")
     private Map<String, Object> payoutDetails = new LinkedHashMap<>();
 
+    @Column(name = "pickup_code", updatable = false, length = 8)
+    private String pickupCode;
+
     @Column(name = "idempotency_key", updatable = false, length = 64)
     private String idempotencyKey;
 
@@ -97,7 +100,7 @@ class Transfer extends AuditedEntity {
 
     record Frozen(String originCountry, String destinationCountry, long amountXaf, int feeRateBp, long feeXaf,
             long totalXaf, PayoutMethod payoutMethod, String beneficiaryFullName, String beneficiaryPhone,
-            Map<String, Object> payoutDetails) {
+            Map<String, Object> payoutDetails, String pickupCode) {
     }
 
     Transfer(UUID id, String reference, UUID senderUserId, Frozen frozen, String idempotencyKey, String requestHash) {
@@ -115,6 +118,7 @@ class Transfer extends AuditedEntity {
         this.beneficiaryPhone = frozen.beneficiaryPhone();
         this.beneficiaryCountry = frozen.destinationCountry();
         this.payoutDetails = new LinkedHashMap<>(frozen.payoutDetails());
+        this.pickupCode = frozen.pickupCode();
         this.idempotencyKey = idempotencyKey;
         this.idempotencyRequestHash = requestHash;
         this.status = TransferStatus.PENDING_DEPOSIT;
@@ -196,6 +200,11 @@ class Transfer extends AuditedEntity {
 
     Map<String, Object> getPayoutDetails() {
         return payoutDetails;
+    }
+
+    /** Code secret du retrait en espèces ; vide pour les autres modes de réception. */
+    String getPickupCode() {
+        return pickupCode;
     }
 
     String getIdempotencyRequestHash() {

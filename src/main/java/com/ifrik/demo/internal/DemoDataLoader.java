@@ -1,5 +1,9 @@
 package com.ifrik.demo.internal;
 
+import com.ifrik.agency.AgencyService;
+import com.ifrik.agency.AgencyView;
+import com.ifrik.agency.NewAgency;
+import com.ifrik.agency.UvRequestView;
 import com.ifrik.collection.Availability;
 import com.ifrik.collection.CollectionAdmin;
 import com.ifrik.collection.CollectionChannel;
@@ -23,6 +27,7 @@ import com.ifrik.transfer.DepositProofCommand;
 import com.ifrik.transfer.NewTransfer;
 import com.ifrik.transfer.TransferService;
 import com.ifrik.transfer.TransferView;
+import com.ifrik.wallet.WalletService;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -54,6 +59,12 @@ class DemoDataLoader {
     static final String OPERATOR_EMAIL = "operateur@demo.ifrik.test";
     static final String ADMIN_EMAIL = "admin@demo.ifrik.test";
 
+    static final String MARIE_EMAIL = "marie.k@demo.ifrik.test";
+    static final String PARTNER_TD_EMAIL = "partenaire.ndjamena@demo.ifrik.test";
+    static final String AGENT_TD_EMAIL = "agent.moundou@demo.ifrik.test";
+    static final String PARTNER_CM_EMAIL = "partenaire.douala@demo.ifrik.test";
+    static final String AGENT_CM_EMAIL = "agent.yaounde@demo.ifrik.test";
+
     private static final Logger log = LoggerFactory.getLogger(DemoDataLoader.class);
 
     private final DemoProperties properties;
@@ -61,16 +72,21 @@ class DemoDataLoader {
     private final CollectionAdmin collection;
     private final KycService kyc;
     private final TransferService transfers;
+    private final AgencyService agencies;
+    private final WalletService wallets;
     private final Clock clock;
     private final TransactionTemplate tx;
 
     DemoDataLoader(DemoProperties properties, UserDirectory users, CollectionAdmin collection, KycService kyc,
-            TransferService transfers, Clock clock, PlatformTransactionManager transactionManager) {
+            TransferService transfers, AgencyService agencies, WalletService wallets,
+            Clock clock, PlatformTransactionManager transactionManager) {
         this.properties = properties;
         this.users = users;
         this.collection = collection;
         this.kyc = kyc;
         this.transfers = transfers;
+        this.agencies = agencies;
+        this.wallets = wallets;
         this.clock = clock;
         this.tx = new TransactionTemplate(transactionManager);
     }
@@ -93,13 +109,16 @@ class DemoDataLoader {
                 properties.clientPassword(), Role.CLIENT, null));
         UserSummary jean = users.createUser(new NewUser(JEAN_EMAIL, "+237690000001", "Jean M.",
                 properties.clientPassword(), Role.CLIENT, null));
+        UserSummary marie = users.createUser(new NewUser(MARIE_EMAIL, "+237690000002", "Marie K.",
+                properties.clientPassword(), Role.CLIENT, null));
         UserSummary operator = users.createUser(new NewUser(OPERATOR_EMAIL, "+23566000099", "Opérateur démo",
                 properties.operatorPassword(), Role.OPERATOR, null));
-        users.createUser(new NewUser(ADMIN_EMAIL, "+237690000099", "Admin démo", properties.adminPassword(),
+        UserSummary admin = users.createUser(new NewUser(ADMIN_EMAIL, "+237690000099", "Admin démo", properties.adminPassword(),
                 Role.ADMIN, null));
 
         Actor aminaActor = new Actor(amina.id(), Role.CLIENT);
         Actor jeanActor = new Actor(jean.id(), Role.CLIENT);
+        Actor marieActor = new Actor(marie.id(), Role.CLIENT);
         Actor operatorActor = new Actor(operator.id(), Role.OPERATOR);
 
         // Amina D. : résidente au Tchad, KYC soumis (prêt pour la validation en direct du scénario S1).
@@ -112,6 +131,12 @@ class DemoDataLoader {
                 "+237690000001", JEAN_EMAIL, "Quartier Bastos (adresse fictive)", "Yaoundé", "CM-DEMO-000001",
                 LocalDate.of(2022, 5, 10), LocalDate.of(2032, 5, 9)));
         kyc.validate(operatorActor, jeanKyc.id(), jeanKyc.version());
+
+        // Marie K. : résidente au Cameroun, KYC validé, commerçante.
+        KycFileView marieKyc = submitKyc(marieActor, new Identity("K.", "Marie", LocalDate.of(1990, 9, 21), "CM",
+                "+237690000002", MARIE_EMAIL, "Quartier Akwa (adresse fictive)", "Douala", "CM-DEMO-000002",
+                LocalDate.of(2022, 6, 1), LocalDate.of(2032, 5, 31)));
+        kyc.validate(operatorActor, marieKyc.id(), marieKyc.version());
 
         // IFK-DEMO-0001 : Jean M., 5 000 000 XAF, Tchad vers Cameroun, payé, avec un journal complet.
         TransferView first = createTransfer(jeanActor, "TD", "CM", 5_000_000L,
@@ -129,6 +154,41 @@ class DemoDataLoader {
         createTransfer(jeanActor, "CM", "TD", 1_500_000L,
                 new NewTransfer.Beneficiary("Fatimé A.", "+23566000202", "TD", PayoutMethod.MOBILE_MONEY,
                         Map.of("operator", "DEMO_TD_MM1", "walletPhone", "+23566000202")));
+
+        loadNetwork(new Actor(admin.id(), Role.ADMIN), operatorActor, jeanActor, marieActor);
+    }
+
+    /** Un super partenaire par pays, chacun avec un agent qu'il a créé et approvisionné en UV fictifs. */
+    private void loadNetwork(Actor admin, Actor operator, Actor jean, Actor marie) {
+        Actor agentCm = null;
+        for (Partner p : List.of(
+                new Partner("TD", "N'Djamena", PARTNER_TD_EMAIL, "+23566000301", "Moundou", AGENT_TD_EMAIL, "+23566000302"),
+                new Partner("CM", "Douala", PARTNER_CM_EMAIL, "+237690000301", "Yaoundé", AGENT_CM_EMAIL,
+                        "+237690000302"))) {
+            AgencyView partner = agencies.createSuperPartner(admin, p.country(), newAgency(
+                    "Super partenaire " + p.city() + " (démo)", p.city(), p.email(), p.phone()));
+            Actor partnerActor = new Actor(partner.managerUserId(), Role.SUPER_PARTNER);
+            UvRequestView request = agencies.requestUv(partnerActor, 10_000_000L, "VERSEMENT-DEMO");
+            agencies.approve(operator, request.id(), request.version());
+            AgencyView agent = agencies.createAgent(partnerActor, newAgency("Agent " + p.agentCity() + " (démo)",
+                    p.agentCity(), p.agentEmail(), p.agentPhone()));
+            agencies.supply(partnerActor, agent.id(), 2_000_000L, "ESPECES-DEMO", "demo-" + p.country());
+            agentCm = new Actor(agent.managerUserId(), Role.AGENT);
+        }
+        // Portefeuilles camerounais : Jean a reçu un dépôt, Marie tient une boutique.
+        wallets.activate(jean, properties.walletPin());
+        wallets.activate(marie, properties.walletPin());
+        wallets.deposit(agentCm, "+237690000001", 100_000L, "demo-depot");
+        wallets.createMerchant("Boutique Marie (démo)", "+237690000002");
+    }
+
+    private record Partner(String country, String city, String email, String phone, String agentCity,
+            String agentEmail, String agentPhone) {
+    }
+
+    private NewAgency newAgency(String name, String city, String email, String phone) {
+        return new NewAgency(name, city, "Adresse fictive",
+                new NewAgency.Manager(email, phone, "Responsable " + city, properties.agentPassword()));
     }
 
     /** Points de collecte, points de retrait et opérateurs Mobile Money fictifs. Renvoie le compte bancaire par pays. */

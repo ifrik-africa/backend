@@ -7,6 +7,9 @@ enum TransferAction {
     REJECT_DEPOSIT,
     START_PROCESSING,
     MARK_PAID,
+    AGENCY_CASH_IN,
+    AGENCY_CASH_OUT,
+    WALLET_PAY,
     CANCEL,
     REJECT
 }

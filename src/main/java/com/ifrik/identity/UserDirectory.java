@@ -17,6 +17,8 @@ public interface UserDirectory {
 
     Optional<UserSummary> findByEmail(String email);
 
+    Optional<UserSummary> findByPhone(String phone);
+
     /** Recherche par nom, e-mail ou téléphone (insensible à la casse), filtrée par rôle si demandé. */
     PageResponse<UserSummary> search(Role role, String query, Pageable pageable);
 
