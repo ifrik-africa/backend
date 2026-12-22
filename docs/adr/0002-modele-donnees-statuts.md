@@ -3,6 +3,7 @@
 **Status**: Accepted
 **Date**: 2026-12-09
 **Mode**: FEATURE
+**Modifié par**: [0003](0003-identite-keycloak.md) (plus de `refresh_token` ni de mot de passe en base) et [0004](0004-agences-uv.md) (agences, UV, dépôt et retrait au guichet).
 **Dépend de**: [0001. Stack et architecture du backend](0001-stack-architecture-backend.md)
 **Source**: Cahier des charges fonctionnel IFRIK v1.0 du 11 novembre 2026, sections 3, 4, 6, 7, 8 et 11.
 
@@ -346,7 +347,7 @@ Approche de construction : aucune n'est encore enregistrée (pas de roadmap). Pa
 
 ## Follow-up
 
-* **ADR 0003** : endpoints écran par écran (C01 à C08, B01 à B05), formats des requêtes et réponses, et matrice des autorisations, en appliquant ce modèle.
+* **ADR 0005** (numéro 0003 à l'origine) : endpoints écran par écran (C01 à C08, B01 à B05), formats des requêtes et réponses, et matrice des autorisations, en appliquant ce modèle.
 * Définir le contenu des consentements KYC (codes, textes, versions) avec la conformité.
 * À arbitrer avant la production : plafonds, délai d'expiration sans dépôt, autres pièces d'identité, profil entreprise, carnet de bénéficiaires, règle des quatre yeux, flux de remboursement.
 * `/roadmap` pour suivre ce plan de build, puis `/develop` pour le coder.

@@ -56,32 +56,32 @@ springdoc:
     path: /v3/api-docs
   swagger-ui:
     path: /swagger-ui.html
+    oauth:
+      client-id: ifrik-web
+      use-pkce-with-authorization-code-grant: true
 
 ifrik:
-  jwt:
-    issuer: ${IFRIK_JWT_ISSUER:ifrik-api}
-    audience: ${IFRIK_JWT_AUDIENCE:ifrik-clients}
-    key-id: ${IFRIK_JWT_KEY_ID:ifrik-key-1}
-    private-key: ${IFRIK_JWT_PRIVATE_KEY:}
-    public-key: ${IFRIK_JWT_PUBLIC_KEY:}
-    access-token-ttl: 15m
-    refresh-token-ttl: 7d
-    refresh-grace-period: 30s
+  identity:
+    # Keycloak (ADR 0003). public-url : adresse vue par le navigateur, inscrite dans les jetons.
+    public-url: ${IFRIK_KEYCLOAK_PUBLIC_URL:http://localhost:8081}
+    internal-url: ${IFRIK_KEYCLOAK_INTERNAL_URL:${ifrik.identity.public-url}}
+    realm: ${IFRIK_KEYCLOAK_REALM:ifrik}
+    client-secret: ${IFRIK_KEYCLOAK_CLIENT_SECRET:}
   security:
     cors:
       allowed-origins: ${IFRIK_CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000}
-    login-throttle:
-      free-attempts-per-account: 3
-      free-attempts-per-ip: 10
-      base-delay: 1s
-      max-delay: 5m
-      forget-after: 15m
   storage:
     dir: ${IFRIK_STORAGE_DIR:./data/files}
     max-file-size: ${IFRIK_MAX_FILE_SIZE:5MB}
   transfer:
     max-amount: ${IFRIK_TRANSFER_MAX_AMOUNT:50000000}
     reference-prefix: ${IFRIK_TRANSFER_REFERENCE_PREFIX:IFK}
+  wallet:
+    # Plafonds d'un portefeuille, proches des limites publiées au Cameroun : à valider avec la conformité.
+    daily-limit-xaf: ${IFRIK_WALLET_DAILY_LIMIT:2500000}
+    monthly-limit-xaf: ${IFRIK_WALLET_MONTHLY_LIMIT:10000000}
+    max-balance-xaf: ${IFRIK_WALLET_MAX_BALANCE:10000000}
+    withdrawal-timeout: ${IFRIK_WALLET_WITHDRAWAL_TIMEOUT:5m}
   kyc:
     # Contenu exact des consentements à définir avec la conformité (CDC §6.1) : codes et versions provisoires.
     required-consents:

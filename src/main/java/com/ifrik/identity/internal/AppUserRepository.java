@@ -14,6 +14,4 @@ interface AppUserRepository extends JpaRepository<AppUser, UUID>, JpaSpecificati
     boolean existsByEmail(String email);
 
     boolean existsByPhone(String phone);
-
-    boolean existsByIdAndEnabledTrue(UUID id);
 }

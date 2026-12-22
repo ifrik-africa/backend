@@ -3,6 +3,7 @@ package com.ifrik.transfer.internal;
 import com.ifrik.collection.CollectionCatalog;
 import com.ifrik.collection.CollectionPointView;
 import com.ifrik.collection.CountryView;
+import com.ifrik.collection.PayoutMethod;
 import com.ifrik.collection.Quote;
 import com.ifrik.document.DocumentService;
 import com.ifrik.document.FilePurpose;
@@ -40,6 +41,7 @@ import com.ifrik.transfer.TransferStatus;
 import com.ifrik.transfer.TransferSummaryView;
 import com.ifrik.transfer.TransferView;
 import jakarta.persistence.criteria.Predicate;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -72,6 +74,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 class TransferServiceImpl implements TransferService, TransferQueries {
 
     private static final Pattern IDEMPOTENCY_KEY = Pattern.compile("^[\\x21-\\x7E]{1,64}$");
+    private static final SecureRandom RANDOM = new SecureRandom();
     private static final int MAX_COMMENT_LENGTH = 2000;
     private static final int MAX_QUERY_MATCHING_USERS = 200;
 
@@ -129,7 +132,7 @@ class TransferServiceImpl implements TransferService, TransferQueries {
 
     /** Requête de création nettoyée, base de l'empreinte d'idempotence. */
     private record CreateInput(String origin, String destination, long amount, long expectedTotal, String fullName,
-            String phone, com.ifrik.collection.PayoutMethod method, Map<String, Object> details) {
+            String phone, PayoutMethod method, Map<String, Object> details) {
 
         String hash() {
             return Hashing.sha256(Canonical.of(origin, destination, amount, expectedTotal, fullName, phone, method,
@@ -185,7 +188,8 @@ class TransferServiceImpl implements TransferService, TransferQueries {
         String reference = "%s-%04d".formatted(properties.referencePrefix(), transfers.nextReferenceNumber());
         Transfer transfer = new Transfer(UUID.randomUUID(), reference, actor.userId(),
                 new Transfer.Frozen(in.origin(), in.destination(), in.amount(), quote.feeRateBp(), quote.feeXaf(),
-                        quote.totalXaf(), in.method(), in.fullName(), in.phone(), details),
+                        quote.totalXaf(), in.method(), in.fullName(), in.phone(), details,
+                        in.method() == PayoutMethod.CASH_PICKUP ? newPickupCode() : null),
                 key, hash);
         transfers.saveAndFlush(transfer);
         Instant now = clock.instant();
@@ -194,6 +198,10 @@ class TransferServiceImpl implements TransferService, TransferQueries {
         events.publishEvent(new TransferEvents.TransferCreated(UUID.randomUUID(), transfer.getId(), reference,
                 actor.userId(), transfer.getAmountXaf(), now));
         return new CreationResult<>(view(transfer, false), true);
+    }
+
+    private static String newPickupCode() {
+        return "%08d".formatted(RANDOM.nextInt(100_000_000));
     }
 
     private CreateInput validateCreate(NewTransfer request) {
@@ -666,8 +674,9 @@ class TransferServiceImpl implements TransferService, TransferQueries {
                         e.getToStatus(), e.getMessage(), bySender ? "YOU" : "IFRIK", null, null, null,
                         e.getCreatedAt());
             }
-            String label = who == null ? "SYSTEM" : bySender ? "CLIENT" : "STAFF";
             UserSummary person = who == null ? null : people.get(who);
+            String label = who == null ? "SYSTEM" : bySender ? "CLIENT"
+                    : person != null && person.role().isAgency() ? "AGENCY" : "STAFF";
             return new TransferView.TimelineEntry(e.getId(), e.getType().name(), e.getFromStatus(), e.getToStatus(),
                     e.getMessage(), label, who, person == null ? null : person.displayName(),
                     e.getVisibility().name(), e.getCreatedAt());
@@ -680,12 +689,15 @@ class TransferServiceImpl implements TransferService, TransferQueries {
                     ? new TransferView.Sender(t.getSenderUserId(), null, null, null, kycStatus)
                     : new TransferView.Sender(s.id(), s.displayName(), s.email(), s.phone(), kycStatus);
         }
+        // Le code n'est montré qu'à l'expéditeur, une fois les fonds confirmés et jusqu'au retrait.
+        boolean showPickupCode = !staff && (t.getStatus() == TransferStatus.DEPOSIT_CONFIRMED
+                || t.getStatus() == TransferStatus.PROCESSING);
         return new TransferView(t.getId(), t.getReference(), t.getOriginCountry(), t.getDestinationCountry(),
                 t.getAmountXaf(), t.getFeeRateBp(), t.getFeeXaf(), t.getTotalXaf(), true, t.getStatus(),
                 t.getStatusReason(), t.isRefundRequired(), t.isRefundRequired() ? TransferView.REFUND_NOTICE : null,
                 new TransferView.Beneficiary(t.getBeneficiaryFullName(), t.getBeneficiaryPhone(),
                         t.getBeneficiaryCountry(), t.getPayoutMethod(), new LinkedHashMap<>(t.getPayoutDetails())),
-                proofViews(t), timeline, t.getStatus() == TransferStatus.PAID, t.getPaidAt(), t.getCreatedAt(),
+                showPickupCode ? t.getPickupCode() : null, proofViews(t), timeline, t.getStatus() == TransferStatus.PAID, t.getPaidAt(), t.getCreatedAt(),
                 t.getUpdatedAt(), t.getVersion(), sender,
                 TransferTransitions.allowedActions(t.getStatus(), staff ? Role.OPERATOR : Role.CLIENT));
     }

@@ -4,6 +4,8 @@ package com.ifrik.shared;
 public enum Role {
     CLIENT,
     OPERATOR,
+    SUPER_PARTNER,
+    AGENT,
     ADMIN;
 
     public String authority() {
@@ -13,5 +15,10 @@ public enum Role {
     /** Opérateur ou admin : les deux voient tous les dossiers et peuvent faire les actions du back-office. */
     public boolean isStaff() {
         return this == OPERATOR || this == ADMIN;
+    }
+
+    /** Super partenaire ou agent : responsable d'une agence du réseau (ADR 0004). */
+    public boolean isAgency() {
+        return this == SUPER_PARTNER || this == AGENT;
     }
 }

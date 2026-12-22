@@ -3,6 +3,7 @@
 **Status**: Accepted
 **Date**: 2026-12-09
 **Mode**: ARCHITECTURE
+**Remplacé en partie par**: [0003. Identité confiée à Keycloak](0003-identite-keycloak.md) (tout ce qui concerne la connexion et l'émission des jetons). Réseau d'agences : [0004](0004-agences-uv.md).
 **Périmètre**: backend uniquement (API REST). Le front web est un projet séparé.
 **Source**: Cahier des charges fonctionnel IFRIK v1.0 du 11 novembre 2026 (maquette interactive, transferts intra CEMAC).
 
@@ -132,6 +133,8 @@ Règles :
 
 ### Authentification et autorisations
 
+> Remplacé par l'[ADR 0003](0003-identite-keycloak.md), sauf les règles d'accès par rôle, le contrôle de propriété et l'API sans état.
+
 * Endpoints : `POST /api/v1/auth/register`, `/login`, `/refresh`, `/logout`.
 * Jeton d'accès : JWT signé en RSA (RS256), valable 15 minutes.
   * Émission : un service `TokenService` du module `identity` signe les jetons avec le `NimbusJwtEncoder` de Spring Security (module `spring-security-oauth2-jose`). La paire de clés RSA arrive par variables d'environnement (`IFRIK_JWT_PRIVATE_KEY`, `IFRIK_JWT_PUBLIC_KEY`), jamais dans le dépôt, et porte un identifiant `kid`.
@@ -236,7 +239,7 @@ Simple esquisse pour fixer le découpage. Le modèle détaillé (champs, contrai
 ## Follow-up
 
 * **ADR 0002** : modèle de données détaillé et machines à états KYC et transfert (faut il un statut Brouillon côté serveur, quels statuts d'exception, qui déclenche chaque transition).
-* **ADR 0003** : surface de l'API écran par écran (C01 à C08, B01 à B05) et matrice des autorisations.
+* **ADR 0005** (numéro 0003 à l'origine) : surface de l'API écran par écran (C01 à C08, B01 à B05) et matrice des autorisations.
 * **`/audit`** : créer `AGENTS.md` avec les conventions de cette stack, pour que les étapes suivantes s'appuient dessus.
 * **`/roadmap`** : découper le backend en fonctionnalités livrables, dans l'ordre des scénarios S1 à S5.
 * Avant toute production : jeton de rafraîchissement en cookie HttpOnly pour le web, stockage S3, analyse antivirus et nettoyage des fichiers envoyés (PDF notamment), rotation des clés JWT sans coupure, compteurs de limitation partagés si plusieurs instances, revue de sécurité, sauvegardes, hébergement conforme, et décisions de la section 14 du CDC.

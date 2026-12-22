@@ -20,31 +20,33 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 @Transactional(readOnly = true)
 class UserDirectoryService implements UserDirectory {
 
+    private static final Logger log = LoggerFactory.getLogger(UserDirectoryService.class);
     static final int MIN_PASSWORD_LENGTH = 8;
     static final int MAX_PASSWORD_LENGTH = 72;
 
     private final AppUserRepository users;
-    private final PasswordEncoder passwordEncoder;
-    private final RefreshTokenService refreshTokens;
+    private final IdentityProvider provider;
 
-    UserDirectoryService(AppUserRepository users, PasswordEncoder passwordEncoder, RefreshTokenService refreshTokens) {
+    UserDirectoryService(AppUserRepository users, IdentityProvider provider) {
         this.users = users;
-        this.passwordEncoder = passwordEncoder;
-        this.refreshTokens = refreshTokens;
+        this.provider = provider;
     }
 
-    /** Active ou désactive un compte ; la désactivation révoque tous ses jetons de rafraîchissement. */
+    /** Active ou désactive un compte ; la désactivation ferme aussi ses sessions Keycloak. */
     @Transactional
     public UserSummary setEnabled(UUID id, boolean enabled, Long version, UUID actorId) {
         AppUser user = users.findById(id).orElseThrow(() -> ApiException.notFound("Utilisateur introuvable."));
@@ -53,10 +55,9 @@ class UserDirectoryService implements UserDirectory {
             throw ApiException.validation("enabled", "Vous ne pouvez pas désactiver votre propre compte.");
         }
         user.setEnabled(enabled);
-        if (!enabled) {
-            refreshTokens.revokeAllForUser(id);
-        }
-        return users.saveAndFlush(user).toSummary();
+        UserSummary updated = users.saveAndFlush(user).toSummary();
+        provider.setEnabled(id, enabled);
+        return updated;
     }
 
     @Override
@@ -79,6 +80,11 @@ class UserDirectoryService implements UserDirectory {
     }
 
     @Override
+    public Optional<UserSummary> findByPhone(String phone) {
+        return users.findByPhone(Phones.normalize(phone)).map(AppUser::toSummary);
+    }
+
+    @Override
     public PageResponse<UserSummary> search(Role role, String query, Pageable pageable) {
         Specification<AppUser> spec = (root, q, cb) -> cb.conjunction();
         if (role != null) {
@@ -98,12 +104,6 @@ class UserDirectoryService implements UserDirectory {
     @Override
     @Transactional
     public UserSummary createUser(NewUser newUser) {
-        return create(newUser).toSummary();
-    }
-
-    /** Crée le compte après avoir normalisé et vérifié e-mail, téléphone, nom et mot de passe. */
-    @Transactional
-    public AppUser create(NewUser newUser) {
         String email = Emails.normalize(newUser.email());
         String phone = Phones.normalize(newUser.phone());
         String displayName = newUser.displayName() == null ? "" : newUser.displayName().strip();
@@ -131,10 +131,11 @@ class UserDirectoryService implements UserDirectory {
         if (users.existsByPhone(phone)) {
             throw new ApiException(ErrorCode.PHONE_ALREADY_USED);
         }
-        AppUser user = new AppUser(email, phone, displayName, passwordEncoder.encode(password), newUser.role(),
-                newUser.createdBy());
+        UUID id = provider.create(new IdentityProvider.NewIdentity(email, phone, displayName, password));
+        deleteFromProviderOnRollback(id);
+        AppUser user = new AppUser(id, email, phone, displayName, newUser.role(), newUser.createdBy());
         try {
-            return users.saveAndFlush(user);
+            return users.saveAndFlush(user).toSummary();
         } catch (DataIntegrityViolationException e) {
             if (DataConstraints.isViolation(e, "uq_app_user_email")) {
                 throw new ApiException(ErrorCode.EMAIL_ALREADY_USED);
@@ -144,5 +145,21 @@ class UserDirectoryService implements UserDirectory {
             }
             throw e;
         }
+    }
+
+    /** Keycloak ne suit pas notre transaction : si elle échoue, on y supprime le compte qui vient d'être créé. */
+    private void deleteFromProviderOnRollback(UUID id) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_ROLLED_BACK) {
+                    try {
+                        provider.delete(id);
+                    } catch (RuntimeException e) {
+                        log.error("Compte {} à supprimer à la main dans Keycloak", id, e);
+                    }
+                }
+            }
+        });
     }
 }

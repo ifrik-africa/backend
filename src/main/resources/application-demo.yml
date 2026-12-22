@@ -6,5 +6,7 @@ ifrik:
   demo:
     client-password: ${IFRIK_DEMO_CLIENT_PASSWORD:}
     operator-password: ${IFRIK_DEMO_OPERATOR_PASSWORD:}
+    agent-password: ${IFRIK_DEMO_AGENT_PASSWORD:}
+    wallet-pin: ${IFRIK_DEMO_WALLET_PIN:}
     admin-password: ${IFRIK_DEMO_ADMIN_PASSWORD:}
     reset-enabled: ${IFRIK_DEMO_RESET_ENABLED:false}

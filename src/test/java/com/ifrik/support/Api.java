@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.ifrik.identity.NewUser;
 import com.ifrik.identity.UserDirectory;
+import com.ifrik.identity.internal.TestIdentityProvider;
 import com.ifrik.shared.Role;
 import java.io.IOException;
 import java.io.InputStream;
@@ -37,11 +38,13 @@ public class Api {
 
     private final MockMvc mvc;
     private final UserDirectory users;
+    private final TestIdentityProvider provider;
     private final JsonMapper json = JsonMapper.builder().build();
 
-    Api(MockMvc mvc, UserDirectory users) {
+    Api(MockMvc mvc, UserDirectory users, TestIdentityProvider provider) {
         this.mvc = mvc;
         this.users = users;
+        this.provider = provider;
     }
 
     // ------------------------------------------------------------------ appels
@@ -137,7 +140,7 @@ public class Api {
 
     // ------------------------------------------------------------------ comptes
 
-    public record Session(String userId, String accessToken, String refreshToken, String email, String phone) {
+    public record Session(String userId, String accessToken, String email, String phone) {
     }
 
     /** Inscrit un nouveau client (e-mail et téléphone uniques) et renvoie sa session. */
@@ -145,10 +148,10 @@ public class Api {
         int n = SEQUENCE.incrementAndGet();
         String email = "client" + n + "@test.ifrik.test";
         String phone = ("TD".equals(country) ? "+235660" : "+2376900") + "%05d".formatted(n);
-        JsonNode body = post("/auth/register", null, Map.of("firstNames", "Client", "lastName", "Test" + n,
+        post("/auth/register", null, Map.of("firstNames", "Client", "lastName", "Test" + n,
                 "phone", phone, "email", email, "password", PASSWORD), 201);
-        return new Session(body.get("user").get("id").asString(), body.get("accessToken").asString(),
-                body.get("refreshToken").asString(), email, phone);
+        Session session = login(email, PASSWORD);
+        return new Session(session.userId(), session.accessToken(), email, phone);
     }
 
     /** Crée un opérateur ou un admin par l'API publique du module identity, puis le connecte. */
@@ -161,9 +164,8 @@ public class Api {
     }
 
     public Session login(String login, String password) {
-        JsonNode body = post("/auth/login", null, Map.of("login", login, "password", password), 200);
-        return new Session(body.get("user").get("id").asString(), body.get("accessToken").asString(),
-                body.get("refreshToken").asString(), login, null);
+        String token = provider.login(login, password).orElseThrow();
+        return new Session(provider.idOf(login).toString(), token, login, null);
     }
 
     // ------------------------------------------------------------------ KYC

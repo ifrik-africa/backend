@@ -2,6 +2,7 @@ package com.ifrik.demo.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.ifrik.identity.internal.TestIdentityProvider;
 import com.ifrik.support.Api;
 import com.ifrik.support.Api.Session;
 import com.ifrik.support.IntegrationTest;
@@ -18,13 +19,20 @@ import tools.jackson.databind.JsonNode;
 @TestPropertySource(properties = {
         "ifrik.demo.client-password=" + DemoApiTest.CLIENT_PASSWORD,
         "ifrik.demo.operator-password=" + DemoApiTest.OPERATOR_PASSWORD,
+        "ifrik.demo.agent-password=" + DemoApiTest.AGENT_PASSWORD,
         "ifrik.demo.admin-password=" + DemoApiTest.ADMIN_PASSWORD,
+        "ifrik.demo.wallet-pin=" + DemoApiTest.WALLET_PIN,
         "ifrik.demo.reset-enabled=true"})
 class DemoApiTest extends IntegrationTest {
 
     static final String CLIENT_PASSWORD = "Client-demo-test-1";
     static final String OPERATOR_PASSWORD = "Operateur-demo-test-1";
+    static final String AGENT_PASSWORD = "Agent-demo-test-1";
+    static final String WALLET_PIN = "48263";
     static final String ADMIN_PASSWORD = "Admin-demo-test-1";
+
+    @Autowired
+    TestIdentityProvider provider;
 
     @Autowired
     DemoResetService reset;
@@ -89,6 +97,23 @@ class DemoApiTest extends IntegrationTest {
     }
 
     @Test
+    void demoNetworkAndWalletsHoldUv() {
+        Session partner = api.login(DemoDataLoader.PARTNER_CM_EMAIL, AGENT_PASSWORD);
+        Session agent = api.login(DemoDataLoader.AGENT_CM_EMAIL, AGENT_PASSWORD);
+        Session jean = api.login(DemoDataLoader.JEAN_EMAIL, CLIENT_PASSWORD);
+        Session operator = api.login(DemoDataLoader.OPERATOR_EMAIL, OPERATOR_PASSWORD);
+        assertThat(api.get("/agency/me", partner.accessToken(), 200).get("uvBalanceXaf").asLong()).isEqualTo(8_000_000);
+        assertThat(api.get("/agency/me", agent.accessToken(), 200).get("uvBalanceXaf").asLong()).isEqualTo(1_900_000);
+        assertThat(api.get("/wallet", jean.accessToken(), 200).get("balanceXaf").asLong()).isEqualTo(100_000);
+        assertThat(api.post("/wallet/payments", jean.accessToken(),
+                Map.of("merchantCode", "100001", "amountXaf", 5_000, "pin", WALLET_PIN),
+                Map.of("Idempotency-Key", "p1"), 200).get("balanceXaf").asLong()).isEqualTo(95_000);
+        // 20 000 000 émis, plus les commissions du dépôt de démo (0,30 % et 0,10 %).
+        assertThat(api.get("/backoffice/uv-position", operator.accessToken(), 200).get("inCirculationXaf").asLong())
+                .isEqualTo(20_000_400);
+    }
+
+    @Test
     void resetIsAdminOnlyAndLogsEveryoneOut() {
         Session operator = api.login(DemoDataLoader.OPERATOR_EMAIL, OPERATOR_PASSWORD);
         Session admin = api.login(DemoDataLoader.ADMIN_EMAIL, ADMIN_PASSWORD);
@@ -97,8 +122,8 @@ class DemoApiTest extends IntegrationTest {
         JsonNode result = api.post("/admin/demo/reset", admin.accessToken(), null, 200);
         assertThat(result.get("status").asString()).isEqualTo("RESET");
         api.get("/me", admin.accessToken(), 401);
-        api.post("/auth/refresh", null, Map.of("refreshToken", admin.refreshToken()), 401);
         assertThat(database.count("select count(*) from transfer")).isEqualTo(2);
-        assertThat(database.count("select count(*) from app_user")).isEqualTo(4);
+        assertThat(database.count("select count(*) from app_user")).isEqualTo(9);
+        assertThat(provider.size()).isEqualTo(9);
     }
 }

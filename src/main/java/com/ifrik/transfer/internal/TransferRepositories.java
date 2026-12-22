@@ -9,6 +9,7 @@ import java.util.UUID;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
 interface TransferRepository extends JpaRepository<Transfer, UUID>, JpaSpecificationExecutor<Transfer> {
@@ -16,6 +17,18 @@ interface TransferRepository extends JpaRepository<Transfer, UUID>, JpaSpecifica
     Optional<Transfer> findByIdAndSenderUserId(UUID id, UUID senderUserId);
 
     Optional<Transfer> findBySenderUserIdAndIdempotencyKey(UUID senderUserId, String idempotencyKey);
+
+    Optional<Transfer> findByReference(String reference);
+
+    /** Compte un essai de code de retrait ; renvoie 0 si le nombre maximal est atteint. */
+    @Modifying
+    @Query(value = "update transfer set pickup_attempts = pickup_attempts + 1 where id = ?1 and pickup_attempts < ?2",
+            nativeQuery = true)
+    int countPickupAttempt(UUID id, int max);
+
+    @Modifying
+    @Query(value = "update transfer set pickup_attempts = 0 where id = ?1", nativeQuery = true)
+    int resetPickupAttempts(UUID id);
 
     @Query(value = "select nextval('transfer_reference_seq')", nativeQuery = true)
     long nextReferenceNumber();
