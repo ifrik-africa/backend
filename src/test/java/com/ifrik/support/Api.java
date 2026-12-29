@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.ifrik.identity.NewUser;
 import com.ifrik.identity.UserDirectory;
 import com.ifrik.identity.internal.TestIdentityProvider;
+import com.ifrik.shared.BusinessTime;
 import com.ifrik.shared.Role;
 import java.io.IOException;
 import java.io.InputStream;
@@ -246,7 +247,8 @@ public class Api {
 
     public JsonNode submitProof(Session client, JsonNode transfer, int expectedStatus) {
         return upload("/transfers/" + transfer.get("id").asString() + "/deposit-proofs", client.accessToken(),
-                Map.of("version", transfer.get("version").asString(), "depositDate", LocalDate.now().toString()),
+                Map.of("version", transfer.get("version").asString(), "depositDate",
+                        LocalDate.now(BusinessTime.ZONE).toString()),
                 specimen("bordereau-depot.png"), "bordereau.png", Map.of(), expectedStatus);
     }
 
