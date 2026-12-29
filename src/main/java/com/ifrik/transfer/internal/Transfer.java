@@ -95,12 +95,25 @@ class Transfer extends AuditedEntity {
     @Column(name = "paid_at")
     private Instant paidAt;
 
+    @Column(name = "purpose", updatable = false, length = 200)
+    private String purpose;
+
+    /** Agence qui a saisi la demande ; vide pour une demande faite en ligne. */
+    @Column(name = "created_by_agency_id", updatable = false)
+    private UUID createdByAgencyId;
+
+    @Column(name = "collected_by_agency_id")
+    private UUID collectedByAgencyId;
+
+    @Column(name = "received_xaf")
+    private Long receivedXaf;
+
     protected Transfer() {
     }
 
     record Frozen(String originCountry, String destinationCountry, long amountXaf, int feeRateBp, long feeXaf,
             long totalXaf, PayoutMethod payoutMethod, String beneficiaryFullName, String beneficiaryPhone,
-            Map<String, Object> payoutDetails, String pickupCode) {
+            Map<String, Object> payoutDetails, String pickupCode, String purpose, UUID createdByAgencyId) {
     }
 
     Transfer(UUID id, String reference, UUID senderUserId, Frozen frozen, String idempotencyKey, String requestHash) {
@@ -119,6 +132,8 @@ class Transfer extends AuditedEntity {
         this.beneficiaryCountry = frozen.destinationCountry();
         this.payoutDetails = new LinkedHashMap<>(frozen.payoutDetails());
         this.pickupCode = frozen.pickupCode();
+        this.purpose = frozen.purpose();
+        this.createdByAgencyId = frozen.createdByAgencyId();
         this.idempotencyKey = idempotencyKey;
         this.idempotencyRequestHash = requestHash;
         this.status = TransferStatus.PENDING_DEPOSIT;
@@ -136,6 +151,32 @@ class Transfer extends AuditedEntity {
 
     void markPaid(Instant when) {
         this.paidAt = when;
+    }
+
+    void markCollected(UUID agencyId, long receivedXaf) {
+        this.collectedByAgencyId = agencyId;
+        this.receivedXaf = receivedXaf;
+    }
+
+    /** Fonds confirmés et retrait pas encore fait : le code de retrait peut être montré. */
+    boolean awaitsPickup() {
+        return status == TransferStatus.DEPOSIT_CONFIRMED || status == TransferStatus.PROCESSING;
+    }
+
+    String getPurpose() {
+        return purpose;
+    }
+
+    UUID getCreatedByAgencyId() {
+        return createdByAgencyId;
+    }
+
+    UUID getCollectedByAgencyId() {
+        return collectedByAgencyId;
+    }
+
+    Long getReceivedXaf() {
+        return receivedXaf;
     }
 
     String getReference() {

@@ -13,7 +13,8 @@ import java.util.UUID;
 @Table(name = "app_user")
 class AppUser extends AuditedEntity {
 
-    @Column(name = "email", nullable = false, length = 254)
+    /** Vide pour un client créé au guichet : il n'existe pas chez le fournisseur d'identité. */
+    @Column(name = "email", length = 254)
     private String email;
 
     @Column(name = "phone", nullable = false, length = 16)
@@ -68,6 +69,10 @@ class AppUser extends AuditedEntity {
 
     void setEnabled(boolean enabled) {
         this.enabled = enabled;
+    }
+
+    void setDisplayName(String displayName) {
+        this.displayName = displayName;
     }
 
     com.ifrik.identity.UserSummary toSummary() {

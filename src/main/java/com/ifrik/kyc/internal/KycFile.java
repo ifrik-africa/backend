@@ -83,6 +83,21 @@ class KycFile extends AuditedEntity {
     @Column(name = "decided_by")
     private UUID decidedBy;
 
+    @Column(name = "counter_agency_id")
+    private UUID counterAgencyId;
+
+    @Column(name = "counter_agency_label", length = 200)
+    private String counterAgencyLabel;
+
+    @Column(name = "checked_by")
+    private UUID checkedBy;
+
+    @Column(name = "checked_at")
+    private Instant checkedAt;
+
+    @Column(name = "check_note")
+    private String checkNote;
+
     protected KycFile() {
     }
 
@@ -123,6 +138,60 @@ class KycFile extends AuditedEntity {
         this.decidedAt = now;
         this.decidedBy = operatorId;
         this.statusReason = reason;
+    }
+
+    /** L'agence qui remplit le dossier au guichet ; la dernière qui l'a fait. */
+    void handleAt(UUID agencyId, String label) {
+        this.counterAgencyId = agencyId;
+        this.counterAgencyLabel = label;
+    }
+
+    void check(UUID agentId, Instant now, String note) {
+        this.checkedBy = agentId;
+        this.checkedAt = now;
+        this.checkNote = note;
+    }
+
+    /** Le client soumet lui même ou le dossier est rouvert : le contrôle du guichet ne vaut plus. */
+    void clearCheck() {
+        check(null, null, null);
+    }
+
+    void reopen() {
+        this.status = KycStatus.DRAFT;
+        this.statusReason = null;
+        this.decidedAt = null;
+        this.decidedBy = null;
+        clearCheck();
+    }
+
+    /** Une pièce qui expire aujourd'hui n'est plus acceptée, comme à la soumission. */
+    boolean isExpired(LocalDate today) {
+        return status == KycStatus.VALIDATED && idExpiryDate != null && !idExpiryDate.isAfter(today);
+    }
+
+    UUID getCounterAgencyId() {
+        return counterAgencyId;
+    }
+
+    String getCounterAgencyLabel() {
+        return counterAgencyLabel;
+    }
+
+    UUID getCheckedBy() {
+        return checkedBy;
+    }
+
+    Instant getCheckedAt() {
+        return checkedAt;
+    }
+
+    String getCheckNote() {
+        return checkNote;
+    }
+
+    UUID getDecidedBy() {
+        return decidedBy;
     }
 
     UUID getUserId() {

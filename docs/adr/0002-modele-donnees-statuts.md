@@ -3,7 +3,7 @@
 **Status**: Accepted
 **Date**: 2026-12-09
 **Mode**: FEATURE
-**Modifié par**: [0003](0003-identite-keycloak.md) (plus de `refresh_token` ni de mot de passe en base) et [0004](0004-agences-uv.md) (agences, UV, dépôt et retrait au guichet).
+**Modifié par**: [0003](0003-identite-keycloak.md) (plus de `refresh_token` ni de mot de passe en base), [0004](0004-agences-uv.md) (agences, UV, dépôt et retrait au guichet) et [0006](0006-guichet-agent.md) (guichet, KYC valable jusqu'à l'expiration de la pièce).
 **Dépend de**: [0001. Stack et architecture du backend](0001-stack-architecture-backend.md)
 **Source**: Cahier des charges fonctionnel IFRIK v1.0 du 11 novembre 2026, sections 3, 4, 6, 7, 8 et 11.
 
@@ -259,7 +259,7 @@ Chaque événement porte un `eventId` (UUID) généré au moment où il est publ
 | Double clic sur « Confirmer le transfert » | La clé d'idempotence renvoie le transfert déjà créé. |
 | Taux de corridor modifié après création | Le transfert garde son taux et ses frais figés. |
 | Mode de réception passé `COMING_SOON` après création | Le transfert garde son mode ; seules les nouvelles créations sont refusées. |
-| Client dont la CNI expire après validation | Sans effet en démo : `VALIDATED` reste acquis (à revoir avec la politique KYC). |
+| Client dont la CNI expire après validation | Plus de nouveau transfert (`KYC_EXPIRED`) ; le dossier se met à jour avec une pièce valable (ADR 0006). |
 | Transfert annulé ou rejeté après confirmation des fonds | `refund_required = true`, message « remboursement à prévoir (simulé) » visible du client. |
 | Taux modifié entre le devis et la confirmation | 409 `QUOTE_CHANGED` ; le client refait un devis et voit le nouveau total. |
 | Même clé d'idempotence, contenu différent | 422 `IDEMPOTENCY_KEY_REUSED`, rien n'est créé. |

@@ -21,6 +21,9 @@ public record TransferView(
         long feeXaf,
         long totalXaf,
         boolean feesIndicative,
+        String purpose,
+        Channel channel,
+        Long receivedXaf,
         TransferStatus status,
         String statusReason,
         boolean refundRequired,
@@ -37,6 +40,12 @@ public record TransferView(
         Sender sender,
         List<String> availableActions) {
 
+    /** Demande faite en ligne par le client, ou saisie au guichet d'une agence. */
+    public enum Channel {
+        ONLINE,
+        COUNTER
+    }
+
     public static final String REFUND_NOTICE = "Remboursement à prévoir (simulé).";
 
     public record Beneficiary(String fullName, String phone, String country, PayoutMethod payoutMethod,
@@ -44,7 +53,7 @@ public record TransferView(
     }
 
     /**
-     * {@code type} : CREATED, STATUS_CHANGED, PROOF_SUBMITTED, PROOF_ACCEPTED, PROOF_REFUSED ou NOTE.
+     * {@code type} : CREATED, STATUS_CHANGED, PROOF_SUBMITTED, PROOF_ACCEPTED, PROOF_REFUSED, NOTE ou FORM_PRINTED.
      * {@code actor} : côté client YOU ou IFRIK ; côté back-office CLIENT, STAFF, AGENCY ou SYSTEM. {@code actorUserId},
      * {@code actorName} et {@code visibility} (CLIENT ou INTERNAL) ne sont remplis que pour le back-office.
      */

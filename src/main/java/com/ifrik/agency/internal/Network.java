@@ -1,5 +1,7 @@
 package com.ifrik.agency.internal;
 
+import com.ifrik.agency.AgencyAccess;
+import com.ifrik.agency.AgencyPermission;
 import com.ifrik.agency.AgencyStatus;
 import com.ifrik.agency.AgencyType;
 import com.ifrik.agency.AgentDesk;
@@ -17,7 +19,9 @@ import com.ifrik.shared.ErrorCode;
 import com.ifrik.shared.Role;
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
 import org.springframework.context.ApplicationEventPublisher;
@@ -25,7 +29,7 @@ import org.springframework.stereotype.Component;
 
 /** Règles communes du réseau : qui agit pour quelle agence, suspensions, commissions et alerte de solde bas. */
 @Component
-class Network implements AgentDesk {
+class Network implements AgentDesk, AgencyAccess {
 
     private final AgencyRepository agencies;
     private final Ledger ledger;
@@ -88,6 +92,17 @@ class Network implements AgentDesk {
 
     private static Account floatOf(Agency agency) {
         return agency == null ? Account.ISSUER : Account.floatOf(agency.getId());
+    }
+
+    @Override
+    public Set<UUID> kycApprovalScope(Actor actor) {
+        Agency agency = ownActive(actor);
+        if (!agency.getPermissions().contains(AgencyPermission.KYC_APPROVAL)) {
+            return Set.of();
+        }
+        Set<UUID> scope = new HashSet<>(Set.of(agency.getId()));
+        agencies.findBySuperPartnerIdOrderByCodeAsc(agency.getId()).forEach(a -> scope.add(a.getId()));
+        return scope;
     }
 
     // ---------------------------------------------------------------- guichet de l'agent

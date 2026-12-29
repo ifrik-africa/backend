@@ -113,6 +113,43 @@ class DemoApiTest extends IntegrationTest {
                 .isEqualTo(20_000_400);
     }
 
+    /** Le guichet avec les comptes de démo, puis la remise à zéro : l'agence est citée par le dossier et le transfert. */
+    @Test
+    void theCounterWorksWithDemoAccountsAndIsClearedByTheReset() {
+        Session agent = api.login(DemoDataLoader.AGENT_TD_EMAIL, AGENT_PASSWORD);
+        Session operator = api.login(DemoDataLoader.OPERATOR_EMAIL, OPERATOR_PASSWORD);
+        Map<String, Object> identity = api.completeDraft("TD", null, null);
+        String clientId = api.post("/agent/clients", agent.accessToken(),
+                Map.of("phone", "+23566000777", "identity", identity), 201).get("id").asString();
+        String path = "/agent/clients/" + clientId;
+        api.upload(path + "/documents", agent.accessToken(), Map.of("side", "FRONT"), Api.specimen("cni-recto.png"),
+                "recto.png", Map.of(), 201);
+        JsonNode card = api.upload(path + "/documents", agent.accessToken(), Map.of("side", "BACK"),
+                Api.specimen("cni-verso.png"), "verso.png", Map.of(), 201);
+        api.post(path + "/kyc-check", agent.accessToken(),
+                Map.of("version", card.get("version").asLong(), "identityConfirmed", true), 200);
+        for (JsonNode file : api.get("/backoffice/kyc-files?status=SUBMITTED", operator.accessToken(), 200).get("items")) {
+            if (file.get("userId").asString().equals(clientId)) {
+                api.post("/backoffice/kyc-files/" + file.get("id").asString() + "/validate", operator.accessToken(),
+                        Map.of("version", file.get("version").asLong()), 200);
+            }
+        }
+        Map<String, Object> body = api.transferRequest("TD", "CM", 100_000, 101_500);
+        body.put("clientId", clientId);
+        body.put("purpose", "Soutien familial");
+        JsonNode request = api.post("/agent/transfer-requests", agent.accessToken(), body, 201);
+        String reference = request.get("reference").asString();
+        assertThat(reference).isEqualTo("IFK-DEMO-0003");
+        // L'agent de démo est habilité à encaisser.
+        api.post("/agent/transfers/" + reference + "/cash-in", agent.accessToken(),
+                Map.of("version", request.get("version").asLong(), "receivedXaf", 101_500), 200);
+
+        reset.reset();
+        assertThat(database.count("select count(*) from transfer")).isEqualTo(2);
+        assertThat(database.count("select count(*) from app_user")).isEqualTo(9);
+        assertThat(database.count("select count(*) from agency_permission")).isEqualTo(2);
+    }
+
     @Test
     void resetIsAdminOnlyAndLogsEveryoneOut() {
         Session operator = api.login(DemoDataLoader.OPERATOR_EMAIL, OPERATOR_PASSWORD);

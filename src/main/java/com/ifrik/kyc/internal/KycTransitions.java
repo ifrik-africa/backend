@@ -28,7 +28,11 @@ final class KycTransitions {
     }
 
     static KycStatus next(KycStatus from, KycAction action, Role role) {
-        boolean staff = role.isStaff();
+        return next(from, action, role.isStaff());
+    }
+
+    /** {@code staff} : celui qui décide (IFRIK ou une agence habilitée), sinon celui qui remplit le dossier. */
+    static KycStatus next(KycStatus from, KycAction action, boolean staff) {
         return RULES.stream()
                 .filter(r -> r.from() == from && r.action() == action && r.staff() == staff)
                 .map(Rule::to)

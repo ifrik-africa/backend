@@ -1,5 +1,6 @@
 package com.ifrik.agency.internal;
 
+import com.ifrik.agency.AgencyPermission;
 import com.ifrik.agency.AgencyService;
 import com.ifrik.agency.AgencyStatus;
 import com.ifrik.agency.AgencyType;
@@ -29,6 +30,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -52,6 +54,9 @@ class AgencyBackofficeController {
     }
 
     record StatusBody(@NotNull AgencyStatus status, @NotNull Long version) {
+    }
+
+    record PermissionsBody(@NotNull Set<@NotNull AgencyPermission> permissions, @NotNull Long version) {
     }
 
     record IssueBody(@NotNull Long amountXaf, @NotBlank @Size(max = 100) String paymentReference) {
@@ -121,5 +126,11 @@ class AgencyBackofficeController {
     @Operation(summary = "Suspendre ou réactiver un super partenaire ; ses agents sont bloqués avec lui")
     AgencyView setStatus(Actor actor, @PathVariable UUID id, @Valid @RequestBody StatusBody body) {
         return agencies.setSuperPartnerStatus(actor, id, body.status(), body.version());
+    }
+
+    @PutMapping("/admin/agencies/{id}/permissions")
+    @Operation(summary = "Définir les habilitations d'une agence : KYC_APPROVAL (super partenaire), CASH_COLLECTION (agent)")
+    AgencyView setPermissions(Actor actor, @PathVariable UUID id, @Valid @RequestBody PermissionsBody body) {
+        return agencies.setPermissions(actor, id, body.permissions(), body.version());
     }
 }

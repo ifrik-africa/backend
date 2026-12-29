@@ -1,14 +1,23 @@
 package com.ifrik.agency.internal;
 
+import com.ifrik.agency.AgencyPermission;
 import com.ifrik.agency.AgencyStatus;
 import com.ifrik.agency.AgencyType;
 import com.ifrik.shared.persistence.AuditedEntity;
+import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
+import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.JoinColumn;
 import jakarta.persistence.Table;
+import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
+import org.hibernate.annotations.BatchSize;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -49,6 +58,13 @@ class Agency extends AuditedEntity {
     @Column(name = "low_balance_threshold_xaf", nullable = false)
     private long lowBalanceThresholdXaf;
 
+    @ElementCollection(fetch = FetchType.EAGER)
+    @BatchSize(size = 100)
+    @CollectionTable(name = "agency_permission", joinColumns = @JoinColumn(name = "agency_id"))
+    @Enumerated(EnumType.STRING)
+    @Column(name = "permission", nullable = false, length = 30)
+    private Set<AgencyPermission> permissions = new HashSet<>();
+
     protected Agency() {
     }
 
@@ -68,6 +84,16 @@ class Agency extends AuditedEntity {
 
     void setStatus(AgencyStatus status) {
         this.status = status;
+    }
+
+    void setPermissions(Set<AgencyPermission> wanted) {
+        permissions.retainAll(wanted);
+        permissions.addAll(wanted);
+    }
+
+    /** Copie triée, dans l'ordre de l'énumération. */
+    Set<AgencyPermission> getPermissions() {
+        return permissions.isEmpty() ? Set.of() : EnumSet.copyOf(permissions);
     }
 
     void setLowBalanceThresholdXaf(long threshold) {

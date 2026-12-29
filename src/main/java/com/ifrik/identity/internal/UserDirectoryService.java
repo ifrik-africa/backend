@@ -56,7 +56,9 @@ class UserDirectoryService implements UserDirectory {
         }
         user.setEnabled(enabled);
         UserSummary updated = users.saveAndFlush(user).toSummary();
-        provider.setEnabled(id, enabled);
+        if (updated.canSignIn()) {
+            provider.setEnabled(id, enabled);
+        }
         return updated;
     }
 
@@ -111,12 +113,7 @@ class UserDirectoryService implements UserDirectory {
         if (email == null || email.isEmpty() || email.length() > 254 || !email.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) {
             issues.add(FieldIssue.invalid("email", "Adresse e-mail invalide."));
         }
-        if (!Phones.isValid(phone)) {
-            issues.add(FieldIssue.invalid("phone", "Numéro de téléphone invalide : format international attendu (ex. +23566000000)."));
-        }
-        if (displayName.isEmpty() || displayName.length() > 120) {
-            issues.add(FieldIssue.invalid("displayName", "Le nom est obligatoire (120 caractères au plus)."));
-        }
+        checkPhoneAndName(phone, displayName, issues);
         String password = newUser.rawPassword();
         if (password == null || password.length() < MIN_PASSWORD_LENGTH || password.length() > MAX_PASSWORD_LENGTH) {
             issues.add(FieldIssue.invalid("password", "Le mot de passe doit contenir entre " + MIN_PASSWORD_LENGTH
@@ -133,7 +130,46 @@ class UserDirectoryService implements UserDirectory {
         }
         UUID id = provider.create(new IdentityProvider.NewIdentity(email, phone, displayName, password));
         deleteFromProviderOnRollback(id);
-        AppUser user = new AppUser(id, email, phone, displayName, newUser.role(), newUser.createdBy());
+        return save(new AppUser(id, email, phone, displayName, newUser.role(), newUser.createdBy()));
+    }
+
+    @Override
+    @Transactional
+    public UserSummary createCounterClient(String rawPhone, String rawDisplayName, UUID createdBy) {
+        String phone = Phones.normalize(rawPhone);
+        String displayName = rawDisplayName == null ? "" : rawDisplayName.strip();
+        List<FieldIssue> issues = new ArrayList<>();
+        checkPhoneAndName(phone, displayName, issues);
+        if (!issues.isEmpty()) {
+            throw ApiException.validation(issues);
+        }
+        if (users.existsByPhone(phone)) {
+            throw new ApiException(ErrorCode.PHONE_ALREADY_USED,
+                    "Un client existe déjà avec ce numéro : recherchez sa fiche au lieu d'en créer une.");
+        }
+        return save(new AppUser(UUID.randomUUID(), null, phone, displayName, Role.CLIENT, createdBy));
+    }
+
+    @Override
+    @Transactional
+    public UserSummary renameCounterClient(UUID id, String displayName) {
+        AppUser user = users.findById(id).orElseThrow(() -> ApiException.notFound("Client introuvable."));
+        if (user.getEmail() == null) {
+            user.setDisplayName(displayName);
+        }
+        return users.saveAndFlush(user).toSummary();
+    }
+
+    private static void checkPhoneAndName(String phone, String displayName, List<FieldIssue> issues) {
+        if (!Phones.isValid(phone)) {
+            issues.add(FieldIssue.invalid("phone", "Numéro de téléphone invalide : format international attendu (ex. +23566000000)."));
+        }
+        if (displayName.isEmpty() || displayName.length() > 120) {
+            issues.add(FieldIssue.invalid("displayName", "Le nom est obligatoire (120 caractères au plus)."));
+        }
+    }
+
+    private UserSummary save(AppUser user) {
         try {
             return users.saveAndFlush(user).toSummary();
         } catch (DataIntegrityViolationException e) {

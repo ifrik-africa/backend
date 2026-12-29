@@ -24,6 +24,7 @@ import com.ifrik.shared.Phones;
 import com.ifrik.shared.Reasons;
 import com.ifrik.shared.Role;
 import com.ifrik.shared.Versions;
+import com.ifrik.transfer.AgencyTransfers;
 import com.ifrik.transfer.CommentView;
 import com.ifrik.transfer.CreationResult;
 import com.ifrik.transfer.DepositProofCommand;
@@ -116,7 +117,13 @@ class TransferServiceImpl implements TransferService, TransferQueries {
     @Transactional(readOnly = true)
     public Quote quote(Actor actor, String originCountry, String destinationCountry, Long amountXaf) {
         requireClient(actor);
-        requireKycValidated(actor);
+        return quoteFor(actor.userId(), originCountry, destinationCountry, amountXaf);
+    }
+
+    /** Devis pour un client donné, partagé avec le guichet. */
+    @Transactional(readOnly = true)
+    public Quote quoteFor(UUID clientUserId, String originCountry, String destinationCountry, Long amountXaf) {
+        requireKycValidated(clientUserId);
         List<FieldIssue> issues = new ArrayList<>();
         String origin = country(originCountry, "originCountry", issues);
         String destination = country(destinationCountry, "destinationCountry", issues);
@@ -131,49 +138,66 @@ class TransferServiceImpl implements TransferService, TransferQueries {
     }
 
     /** Requête de création nettoyée, base de l'empreinte d'idempotence. */
-    private record CreateInput(String origin, String destination, long amount, long expectedTotal, String fullName,
-            String phone, PayoutMethod method, Map<String, Object> details) {
+    private record CreateInput(String origin, String destination, long amount, long expectedTotal, String purpose,
+            String fullName, String phone, PayoutMethod method, Map<String, Object> details) {
 
         String hash() {
-            return Hashing.sha256(Canonical.of(origin, destination, amount, expectedTotal, fullName, phone, method,
-                    details));
+            return Hashing.sha256(Canonical.of(origin, destination, amount, expectedTotal, purpose, fullName, phone,
+                    method, details));
         }
+    }
+
+    /** Qui crée le transfert, et pour quel client. {@code desk} est vide quand le client le crée lui même. */
+    record Author(Actor actor, UUID clientUserId, AgencyTransfers.Desk desk) {
     }
 
     @Override
     public CreationResult<TransferView> create(Actor actor, NewTransfer request, String rawIdempotencyKey) {
         requireClient(actor);
+        return createFor(new Author(actor, actor.userId(), null), request, rawIdempotencyKey, t -> view(t, false));
+    }
+
+    /** Création partagée avec le guichet ; {@code view} est appelée dans la transaction. */
+    public <V> CreationResult<V> createFor(Author author, NewTransfer request, String rawIdempotencyKey,
+            Function<Transfer, V> view) {
         String key = idempotencyKey(rawIdempotencyKey);
-        requireKycValidated(actor);
+        requireKycValidated(author.clientUserId());
         CreateInput input = validateCreate(request);
         String hash = key == null ? null : input.hash();
         if (key != null) {
-            Optional<CreationResult<TransferView>> replay = inReadTx(() -> findCreationReplay(actor, key, hash));
+            Optional<CreationResult<V>> replay = inReadTx(() -> findCreationReplay(author, key, hash, view));
             if (replay.isPresent()) {
                 return replay.get();
             }
         }
         try {
-            return Objects.requireNonNull(writeTx.execute(status -> doCreate(actor, input, key, hash)));
+            return Objects.requireNonNull(writeTx.execute(status -> doCreate(author, input, key, hash, view)));
         } catch (DataIntegrityViolationException e) {
             // Deux requêtes identiques simultanées : la contrainte unique a arrêté la seconde (ADR 0002, étape 3).
             if (key != null && DataConstraints.isViolation(e, "uq_transfer_idempotency")) {
-                return inReadTx(() -> findCreationReplay(actor, key, hash)).orElseThrow(() -> e);
+                return inReadTx(() -> findCreationReplay(author, key, hash, view)).orElseThrow(() -> e);
             }
             throw e;
         }
     }
 
-    private Optional<CreationResult<TransferView>> findCreationReplay(Actor actor, String key, String hash) {
-        return transfers.findBySenderUserIdAndIdempotencyKey(actor.userId(), key).map(existing -> {
-            if (!Objects.equals(existing.getIdempotencyRequestHash(), hash)) {
+    private <V> Optional<CreationResult<V>> findCreationReplay(Author author, String key, String hash,
+            Function<Transfer, V> view) {
+        return transfers.findBySenderUserIdAndIdempotencyKey(author.clientUserId(), key).map(existing -> {
+            if (!Objects.equals(existing.getIdempotencyRequestHash(), hash)
+                    || !Objects.equals(existing.getCreatedByAgencyId(), agencyOf(author))) {
                 throw new ApiException(ErrorCode.IDEMPOTENCY_KEY_REUSED);
             }
-            return new CreationResult<>(view(existing, false), false);
+            return new CreationResult<>(view.apply(existing), false);
         });
     }
 
-    private CreationResult<TransferView> doCreate(Actor actor, CreateInput in, String key, String hash) {
+    private static UUID agencyOf(Author author) {
+        return author.desk() == null ? null : author.desk().agencyId();
+    }
+
+    private <V> CreationResult<V> doCreate(Author author, CreateInput in, String key, String hash,
+            Function<Transfer, V> view) {
         Quote quote = catalog.quote(in.origin(), in.destination(), in.amount());
         CountryView destination = catalog.country(in.destination())
                 .orElseThrow(() -> new ApiException(ErrorCode.CORRIDOR_NOT_AVAILABLE));
@@ -186,18 +210,20 @@ class TransferServiceImpl implements TransferService, TransferQueries {
             throw new ApiException(ErrorCode.QUOTE_CHANGED).with("quote", quote);
         }
         String reference = "%s-%04d".formatted(properties.referencePrefix(), transfers.nextReferenceNumber());
-        Transfer transfer = new Transfer(UUID.randomUUID(), reference, actor.userId(),
+        Transfer transfer = new Transfer(UUID.randomUUID(), reference, author.clientUserId(),
                 new Transfer.Frozen(in.origin(), in.destination(), in.amount(), quote.feeRateBp(), quote.feeXaf(),
                         quote.totalXaf(), in.method(), in.fullName(), in.phone(), details,
-                        in.method() == PayoutMethod.CASH_PICKUP ? newPickupCode() : null),
+                        in.method() == PayoutMethod.CASH_PICKUP ? newPickupCode() : null, in.purpose(),
+                        agencyOf(author)),
                 key, hash);
         transfers.saveAndFlush(transfer);
         Instant now = clock.instant();
-        log(transfer, TransferLogEntry.Type.CREATED, null, TransferStatus.PENDING_DEPOSIT, actor.userId(), null,
+        log(transfer, TransferLogEntry.Type.CREATED, null, TransferStatus.PENDING_DEPOSIT, author.actor().userId(),
+                author.desk() == null ? null : "Demande saisie à l'agence " + author.desk().label(),
                 TransferLogEntry.Visibility.CLIENT, now);
         events.publishEvent(new TransferEvents.TransferCreated(UUID.randomUUID(), transfer.getId(), reference,
-                actor.userId(), transfer.getAmountXaf(), now));
-        return new CreationResult<>(view(transfer, false), true);
+                author.clientUserId(), transfer.getAmountXaf(), now));
+        return new CreationResult<>(view.apply(transfer), true);
     }
 
     private static String newPickupCode() {
@@ -216,6 +242,10 @@ class TransferServiceImpl implements TransferService, TransferQueries {
         }
         if (request.expectedTotalXaf() == null) {
             issues.add(FieldIssue.required("expectedTotalXaf"));
+        }
+        String purpose = blankToNull(request.purpose() == null ? null : request.purpose().strip().replaceAll("\\s+", " "));
+        if (purpose != null && (purpose.length() < 3 || purpose.length() > 200)) {
+            issues.add(FieldIssue.invalid("purpose", "Entre 3 et 200 caractères."));
         }
         NewTransfer.Beneficiary b = request.beneficiary();
         String fullName = null;
@@ -251,8 +281,8 @@ class TransferServiceImpl implements TransferService, TransferQueries {
             throw ApiException.validation(issues);
         }
         checkAmount(request.amountXaf());
-        return new CreateInput(origin, destination, request.amountXaf(), request.expectedTotalXaf(), fullName, phone,
-                b.payoutMethod(), details);
+        return new CreateInput(origin, destination, request.amountXaf(), request.expectedTotalXaf(), purpose,
+                fullName, phone, b.payoutMethod(), details);
     }
 
     private void checkAmount(long amount) {
@@ -462,19 +492,23 @@ class TransferServiceImpl implements TransferService, TransferQueries {
         Specification<Transfer> spec = filters(search);
         String query = blankToNull(search == null ? null : search.query());
         if (query != null) {
-            // Recherche libre : référence, ou nom, e-mail, téléphone du client (via le module identity).
-            Set<UUID> senders = users.search(Role.CLIENT, query, PageRequest.of(0, MAX_QUERY_MATCHING_USERS)).items()
-                    .stream().map(UserSummary::id).collect(Collectors.toSet());
-            String pattern = likePattern(query);
-            spec = spec.and((root, q, cb) -> senders.isEmpty()
-                    ? cb.like(cb.lower(root.get("reference")), pattern, '\\')
-                    : cb.or(cb.like(cb.lower(root.get("reference")), pattern, '\\'),
-                            root.get("senderUserId").in(senders)));
+            spec = spec.and(matching(query));
         }
         var page = transfers.findAll(spec, pageable);
         Map<UUID, UserSummary> senders = users.findAll(
                 page.getContent().stream().map(Transfer::getSenderUserId).collect(Collectors.toSet()));
         return PageResponse.of(page, t -> summary(t, senders.get(t.getSenderUserId())));
+    }
+
+    /** Recherche libre : référence, ou nom, e-mail, téléphone du client (via le module identity). */
+    public Specification<Transfer> matching(String query) {
+        Set<UUID> senders = users.search(Role.CLIENT, query, PageRequest.of(0, MAX_QUERY_MATCHING_USERS)).items()
+                .stream().map(UserSummary::id).collect(Collectors.toSet());
+        String pattern = likePattern(query);
+        return (root, q, cb) -> senders.isEmpty()
+                ? cb.like(cb.lower(root.get("reference")), pattern, '\\')
+                : cb.or(cb.like(cb.lower(root.get("reference")), pattern, '\\'),
+                        root.get("senderUserId").in(senders));
     }
 
     @Override
@@ -690,11 +724,11 @@ class TransferServiceImpl implements TransferService, TransferQueries {
                     : new TransferView.Sender(s.id(), s.displayName(), s.email(), s.phone(), kycStatus);
         }
         // Le code n'est montré qu'à l'expéditeur, une fois les fonds confirmés et jusqu'au retrait.
-        boolean showPickupCode = !staff && (t.getStatus() == TransferStatus.DEPOSIT_CONFIRMED
-                || t.getStatus() == TransferStatus.PROCESSING);
+        boolean showPickupCode = !staff && t.awaitsPickup();
         return new TransferView(t.getId(), t.getReference(), t.getOriginCountry(), t.getDestinationCountry(),
-                t.getAmountXaf(), t.getFeeRateBp(), t.getFeeXaf(), t.getTotalXaf(), true, t.getStatus(),
-                t.getStatusReason(), t.isRefundRequired(), t.isRefundRequired() ? TransferView.REFUND_NOTICE : null,
+                t.getAmountXaf(), t.getFeeRateBp(), t.getFeeXaf(), t.getTotalXaf(), true, t.getPurpose(),
+                t.getCreatedByAgencyId() == null ? TransferView.Channel.ONLINE : TransferView.Channel.COUNTER,
+                t.getReceivedXaf(), t.getStatus(), t.getStatusReason(), t.isRefundRequired(), t.isRefundRequired() ? TransferView.REFUND_NOTICE : null,
                 new TransferView.Beneficiary(t.getBeneficiaryFullName(), t.getBeneficiaryPhone(),
                         t.getBeneficiaryCountry(), t.getPayoutMethod(), new LinkedHashMap<>(t.getPayoutDetails())),
                 showPickupCode ? t.getPickupCode() : null, proofViews(t), timeline, t.getStatus() == TransferStatus.PAID, t.getPaidAt(), t.getCreatedAt(),
@@ -783,8 +817,11 @@ class TransferServiceImpl implements TransferService, TransferQueries {
                 .orElseThrow(() -> ApiException.notFound("Transfert introuvable."));
     }
 
-    private void requireKycValidated(Actor actor) {
-        if (!kyc.isValidated(actor.userId())) {
+    private void requireKycValidated(UUID clientUserId) {
+        if (kyc.isExpired(clientUserId)) {
+            throw new ApiException(ErrorCode.KYC_EXPIRED);
+        }
+        if (!kyc.isValidated(clientUserId)) {
             throw new ApiException(ErrorCode.KYC_NOT_VALIDATED);
         }
     }

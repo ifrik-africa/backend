@@ -90,7 +90,16 @@ public class Api {
     }
 
     public Download download(String path, String token, int expectedStatus) {
-        AbstractMockHttpServletRequestBuilder<?> request = MockMvcRequestBuilders.get("/api/v1" + path);
+        return download(MockMvcRequestBuilders.get("/api/v1" + path), token, expectedStatus);
+    }
+
+    /** Document produit par une action tracée, comme l'impression d'une demande. */
+    public Download downloadByPost(String path, String token, int expectedStatus) {
+        return download(MockMvcRequestBuilders.post("/api/v1" + path).accept(MediaType.APPLICATION_PDF), token,
+                expectedStatus);
+    }
+
+    private Download download(AbstractMockHttpServletRequestBuilder<?> request, String token, int expectedStatus) {
         if (token != null) {
             request.header(HttpHeaders.AUTHORIZATION, "Bearer " + token);
         }
@@ -254,6 +263,13 @@ public class Api {
     public static List<String> texts(JsonNode array, String field) {
         List<String> values = new ArrayList<>();
         array.forEach(n -> values.add(n.get(field).asString()));
+        return values;
+    }
+
+    /** Valeurs d'une liste de textes. */
+    public static List<String> values(JsonNode array) {
+        List<String> values = new ArrayList<>();
+        array.forEach(n -> values.add(n.asString()));
         return values;
     }
 
