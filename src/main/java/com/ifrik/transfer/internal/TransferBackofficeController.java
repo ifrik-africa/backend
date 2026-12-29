@@ -100,7 +100,7 @@ class TransferBackofficeController {
     }
 
     @PostMapping("/{id}/start-processing")
-    @Operation(summary = "Passer en traitement : DEPOSIT_CONFIRMED vers PROCESSING")
+    @Operation(summary = "Autoriser le décaissement : DEPOSIT_CONFIRMED vers PROCESSING ; avant cela, aucune agence ne peut payer")
     TransferView startProcessing(Actor actor, @PathVariable UUID id, @Valid @RequestBody VersionRequest request) {
         return transfers.startProcessing(actor, id, request.version());
     }

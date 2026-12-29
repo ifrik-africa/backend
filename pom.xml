@@ -21,6 +21,7 @@
         <java.version>25</java.version>
         <spring-modulith.version>2.2.0</spring-modulith.version>
         <springdoc.version>3.3.0</springdoc.version>
+        <pdfbox.version>3.0.8</pdfbox.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     </properties>
 
@@ -89,6 +90,13 @@
             <groupId>org.springdoc</groupId>
             <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
             <version>${springdoc.version}</version>
+        </dependency>
+
+        <!-- Demande de transfert imprimable (PDF) -->
+        <dependency>
+            <groupId>org.apache.pdfbox</groupId>
+            <artifactId>pdfbox</artifactId>
+            <version>${pdfbox.version}</version>
         </dependency>
 
         <!-- Tests -->

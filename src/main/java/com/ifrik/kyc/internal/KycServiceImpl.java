@@ -6,6 +6,7 @@ import com.ifrik.document.StoredFileRef;
 import com.ifrik.identity.KycStatusProvider;
 import com.ifrik.identity.UserDirectory;
 import com.ifrik.identity.UserSummary;
+import com.ifrik.kyc.CounterKyc;
 import com.ifrik.kyc.KycDraft;
 import com.ifrik.kyc.KycEvents;
 import com.ifrik.kyc.KycFileView;
@@ -50,7 +51,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
-class KycServiceImpl implements KycService, KycQueries, KycStatusProvider {
+class KycServiceImpl implements KycService, CounterKyc, KycQueries, KycStatusProvider {
 
     static final String STATUS_NOT_SUBMITTED = "NOT_SUBMITTED";
     private static final String ACTOR_YOU = "YOU";
@@ -93,46 +94,74 @@ class KycServiceImpl implements KycService, KycQueries, KycStatusProvider {
     @Transactional
     public KycFileView saveDraft(Actor actor, KycDraft draft) {
         requireClient(actor);
+        return view(edit(actor, actor.userId(), null, draft), false);
+    }
+
+    /** {@code desk} est vide quand le client remplit lui même son dossier. */
+    private KycFile edit(Actor actor, UUID userId, Desk desk, KycDraft draft) {
         KycFile.Details details = validateDraft(draft);
         Instant now = clock.instant();
-        Optional<KycFile> existing = files.findByUserId(actor.userId());
+        Optional<KycFile> existing = files.findByUserId(userId);
         KycFile file;
         if (existing.isEmpty()) {
-            file = createDraft(actor, now);
+            file = createDraft(userId, actor, now);
         } else {
             file = existing.get();
             if (draft.version() != null) {
                 Versions.check(draft.version(), file.getVersion());
             }
-            KycStatus from = file.getStatus();
-            KycTransitions.next(from, KycAction.EDIT, actor.role());
-            record(file, from, from, actor.userId(), null, now);
+            startEdit(file, actor);
+            recordEdit(file, actor, now);
         }
         file.updateDetails(details);
+        if (desk != null) {
+            file.handleAt(desk.agencyId(), desk.label());
+        }
         acceptConsents(file, draft.acceptedConsents(), now);
-        files.saveAndFlush(file);
-        return view(file, false);
+        return files.saveAndFlush(file);
+    }
+
+    /**
+     * Vérifie que le dossier est modifiable. Validé avec une pièce expirée, il est d'abord rouvert : les anciennes
+     * photos sont remplacées, il faut joindre celles de la nouvelle pièce.
+     */
+    private void startEdit(KycFile file, Actor actor) {
+        if (file.isExpired(BusinessTime.today(clock))) {
+            Instant now = clock.instant();
+            file.reopen();
+            documents.findByKycFileIdAndReplacedAtIsNull(file.getId()).forEach(d -> d.markReplaced(now));
+            documents.flush();
+            record(file, KycStatus.VALIDATED, KycStatus.DRAFT, actor.userId(), "Pièce d'identité expirée.", now);
+        }
+        KycTransitions.next(file.getStatus(), KycAction.EDIT, actor.role());
+    }
+
+    private void recordEdit(KycFile file, Actor actor, Instant now) {
+        record(file, file.getStatus(), file.getStatus(), actor.userId(), null, now);
     }
 
     @Override
     @Transactional
     public KycFileView uploadDocument(Actor actor, KycSide side, String originalName, byte[] content) {
         requireClient(actor);
+        return view(addDocument(actor, actor.userId(), side, originalName, content), false);
+    }
+
+    private KycFile addDocument(Actor actor, UUID userId, KycSide side, String originalName, byte[] content) {
         if (side == null) {
             throw ApiException.validation("side", "Indiquez la face de la pièce : FRONT ou BACK.");
         }
         Instant now = clock.instant();
-        KycFile file = files.findByUserId(actor.userId()).orElseGet(() -> createDraft(actor, now));
-        KycStatus from = file.getStatus();
-        KycTransitions.next(from, KycAction.EDIT, actor.role());
-        StoredFileRef stored = documentService.store(actor.userId(), FilePurpose.KYC_DOCUMENT, originalName, content);
+        KycFile file = files.findByUserId(userId).orElseGet(() -> createDraft(userId, actor, now));
+        startEdit(file, actor);
+        StoredFileRef stored = documentService.store(userId, FilePurpose.KYC_DOCUMENT, originalName, content);
         documents.findByKycFileIdAndSideAndReplacedAtIsNull(file.getId(), side).ifPresent(old -> {
             old.markReplaced(now);
             documents.saveAndFlush(old);
         });
         documents.saveAndFlush(new KycDocument(file.getId(), side, stored.id(), now));
-        record(file, from, from, actor.userId(), null, now);
-        return view(file, false);
+        recordEdit(file, actor, now);
+        return file;
     }
 
     @Override
@@ -159,20 +188,120 @@ class KycServiceImpl implements KycService, KycQueries, KycStatusProvider {
         requireClient(actor);
         KycFile file = files.findByUserId(actor.userId()).orElseThrow(() -> new ApiException(
                 ErrorCode.INVALID_STATUS_TRANSITION, "Enregistrez d'abord votre dossier avant de le soumettre."));
+        file.clearCheck();
+        submitFile(actor, file, version, false, null);
+        return view(file, false);
+    }
+
+    private void submitFile(Actor actor, KycFile file, Long version, boolean counter, String message) {
         Versions.check(version, file.getVersion());
         KycStatus from = file.getStatus();
         KycTransitions.next(from, KycAction.SUBMIT, actor.role());
-        List<FieldIssue> issues = completenessIssues(file);
+        List<FieldIssue> issues = completenessIssues(file, counter);
         if (!issues.isEmpty()) {
             throw new ApiException(ErrorCode.KYC_INCOMPLETE,
                     "Le dossier est incomplet : corrigez les points indiqués puis soumettez-le à nouveau.", issues);
         }
         Instant now = clock.instant();
         file.submit(now);
-        record(file, from, KycStatus.SUBMITTED, actor.userId(), null, now);
+        record(file, from, KycStatus.SUBMITTED, actor.userId(), message, now);
         files.saveAndFlush(file);
         events.publishEvent(new KycEvents.KycSubmitted(UUID.randomUUID(), file.getId(), file.getUserId(), now));
-        return view(file, false);
+    }
+
+    // ---------------------------------------------------------------- guichet
+
+    @Override
+    @Transactional(readOnly = true)
+    public KycFileView find(UUID clientUserId) {
+        return files.findByUserId(clientUserId).map(f -> view(f, true)).orElseGet(this::emptyView);
+    }
+
+    @Override
+    @Transactional
+    public KycFileView save(Desk desk, UUID clientUserId, KycDraft draft) {
+        return view(edit(desk.actor(), clientUserId, desk, draft), true);
+    }
+
+    @Override
+    @Transactional
+    public KycFileView uploadDocument(Desk desk, UUID clientUserId, KycSide side, String originalName,
+            byte[] content) {
+        KycFile file = addDocument(desk.actor(), clientUserId, side, originalName, content);
+        file.handleAt(desk.agencyId(), desk.label());
+        return view(files.saveAndFlush(file), true);
+    }
+
+    @Override
+    @Transactional
+    public KycFileView check(Desk desk, UUID clientUserId, Long version, String note) {
+        KycFile file = files.findByUserId(clientUserId).orElseThrow(() -> new ApiException(
+                ErrorCode.INVALID_STATUS_TRANSITION, "Remplissez d'abord la fiche du client."));
+        file.handleAt(desk.agencyId(), desk.label());
+        file.check(desk.actor().userId(), clock.instant(), Reasons.optional(note));
+        submitFile(desk.actor(), file, version, true, "Identité contrôlée au guichet : " + desk.label());
+        return view(file, true);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<UUID> clientsByIdNumber(String idNumber) {
+        return files.findUserIdsByIdNumber(idNumber.strip());
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<UUID> clientsByName(UUID agencyId, String name, int limit) {
+        String escaped = name.strip().toLowerCase(Locale.ROOT).replace("\\", "\\\\").replace("%", "\\%")
+                .replace("_", "\\_");
+        return files.findUserIdsByAgencyAndName(agencyId, "%" + escaped + "%", PageRequest.of(0, limit));
+    }
+
+    // ---------------------------------------------------------------- agence habilitée
+
+    @Override
+    @Transactional(readOnly = true)
+    public PageResponse<KycSummaryView> search(Set<UUID> agencyIds, List<KycStatus> statuses, Pageable pageable) {
+        Specification<KycFile> spec = (root, q, cb) -> cb.and(cb.isNotNull(root.get("checkedAt")),
+                root.get("counterAgencyId").in(agencyIds));
+        return summaries(spec.and(withStatus(statuses)), pageable);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public KycFileView get(Set<UUID> agencyIds, UUID kycFileId) {
+        return view(loadReviewable(agencyIds, kycFileId), true);
+    }
+
+    @Override
+    @Transactional
+    public KycFileView validate(Actor actor, Set<UUID> agencyIds, UUID kycFileId, Long version) {
+        return validate(actor, loadReviewable(agencyIds, kycFileId), version);
+    }
+
+    @Override
+    @Transactional
+    public KycFileView requestComplement(Actor actor, Set<UUID> agencyIds, UUID kycFileId, Long version,
+            String reason) {
+        return requestComplement(actor, loadReviewable(agencyIds, kycFileId), version, reason);
+    }
+
+    @Override
+    @Transactional
+    public KycFileView reject(Actor actor, Set<UUID> agencyIds, UUID kycFileId, Long version, String reason) {
+        return reject(actor, loadReviewable(agencyIds, kycFileId), version, reason);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean isReviewable(Set<UUID> agencyIds, UUID storedFileId) {
+        return !agencyIds.isEmpty() && documents.existsForAgencies(storedFileId, agencyIds);
+    }
+
+    private KycFile loadReviewable(Set<UUID> agencyIds, UUID kycFileId) {
+        return files.findById(kycFileId)
+                .filter(f -> f.getCheckedAt() != null && agencyIds.contains(f.getCounterAgencyId()))
+                .orElseThrow(() -> ApiException.notFound("Dossier KYC introuvable."));
     }
 
     // ---------------------------------------------------------------- opérateur
@@ -180,10 +309,7 @@ class KycServiceImpl implements KycService, KycQueries, KycStatusProvider {
     @Override
     @Transactional(readOnly = true)
     public PageResponse<KycSummaryView> search(KycSearch search, Pageable pageable) {
-        Specification<KycFile> spec = (root, q, cb) -> cb.conjunction();
-        if (search.statuses() != null && !search.statuses().isEmpty()) {
-            spec = spec.and((root, q, cb) -> root.get("status").in(search.statuses()));
-        }
+        Specification<KycFile> spec = withStatus(search.statuses());
         if (search.submittedFrom() != null) {
             Instant from = BusinessTime.startOfDay(search.submittedFrom());
             spec = spec.and((root, q, cb) -> cb.greaterThanOrEqualTo(root.get("submittedAt"), from));
@@ -200,6 +326,15 @@ class KycServiceImpl implements KycService, KycQueries, KycStatusProvider {
                     cb.like(cb.lower(root.get("email")), like),
                     cb.like(root.get("phone"), like)));
         }
+        return summaries(spec, pageable);
+    }
+
+    private static Specification<KycFile> withStatus(List<KycStatus> statuses) {
+        return (root, q, cb) -> statuses == null || statuses.isEmpty() ? cb.conjunction()
+                : root.get("status").in(statuses);
+    }
+
+    private PageResponse<KycSummaryView> summaries(Specification<KycFile> spec, Pageable pageable) {
         return PageResponse.of(files.findAll(spec, pageable), f -> new KycSummaryView(f.getId(), f.getUserId(),
                 f.getStatus(), f.getLastName(), f.getFirstNames(), f.getPhone(), f.getEmail(), f.getResidenceCountry(),
                 f.getSubmittedAt(), f.getCreatedAt(), f.getUpdatedAt(), f.getVersion()));
@@ -214,7 +349,11 @@ class KycServiceImpl implements KycService, KycQueries, KycStatusProvider {
     @Override
     @Transactional
     public KycFileView validate(Actor actor, UUID kycFileId, Long version) {
-        KycFile file = decide(actor, kycFileId, version, KycAction.VALIDATE, null);
+        return validate(actor, loadForStaff(actor, kycFileId), version);
+    }
+
+    private KycFileView validate(Actor actor, KycFile file, Long version) {
+        decide(actor, file, version, KycAction.VALIDATE, null);
         events.publishEvent(new KycEvents.KycValidated(UUID.randomUUID(), file.getId(), file.getUserId(),
                 file.getDecidedAt()));
         return view(file, true);
@@ -223,7 +362,11 @@ class KycServiceImpl implements KycService, KycQueries, KycStatusProvider {
     @Override
     @Transactional
     public KycFileView requestComplement(Actor actor, UUID kycFileId, Long version, String reason) {
-        KycFile file = decide(actor, kycFileId, version, KycAction.REQUEST_COMPLEMENT, reason);
+        return requestComplement(actor, loadForStaff(actor, kycFileId), version, reason);
+    }
+
+    private KycFileView requestComplement(Actor actor, KycFile file, Long version, String reason) {
+        decide(actor, file, version, KycAction.REQUEST_COMPLEMENT, reason);
         events.publishEvent(new KycEvents.KycComplementRequested(UUID.randomUUID(), file.getId(), file.getUserId(),
                 file.getStatusReason(), file.getDecidedAt()));
         return view(file, true);
@@ -232,26 +375,37 @@ class KycServiceImpl implements KycService, KycQueries, KycStatusProvider {
     @Override
     @Transactional
     public KycFileView reject(Actor actor, UUID kycFileId, Long version, String reason) {
-        KycFile file = decide(actor, kycFileId, version, KycAction.REJECT, reason);
+        return reject(actor, loadForStaff(actor, kycFileId), version, reason);
+    }
+
+    private KycFileView reject(Actor actor, KycFile file, Long version, String reason) {
+        decide(actor, file, version, KycAction.REJECT, reason);
         events.publishEvent(new KycEvents.KycRejected(UUID.randomUUID(), file.getId(), file.getUserId(),
                 file.getStatusReason(), file.getDecidedAt()));
         return view(file, true);
     }
 
-    private KycFile decide(Actor actor, UUID kycFileId, Long version, KycAction action, String rawReason) {
+    private KycFile loadForStaff(Actor actor, UUID kycFileId) {
         if (!actor.isStaff()) {
             throw new ApiException(ErrorCode.ACCESS_DENIED);
         }
-        KycFile file = load(kycFileId);
+        return load(kycFileId);
+    }
+
+    /** Décision d'IFRIK ou d'une agence habilitée ; l'appelant a vérifié ce droit en chargeant le dossier. */
+    private void decide(Actor actor, KycFile file, Long version, KycAction action, String rawReason) {
+        if (actor.userId().equals(file.getCheckedBy())) {
+            throw new ApiException(ErrorCode.ACCESS_DENIED,
+                    "Vous avez contrôlé cette identité : une autre personne doit décider du dossier.");
+        }
         Versions.check(version, file.getVersion());
         KycStatus from = file.getStatus();
-        KycStatus to = KycTransitions.next(from, action, actor.role());
+        KycStatus to = KycTransitions.next(from, action, true);
         String reason = action == KycAction.VALIDATE ? Reasons.optional(rawReason) : Reasons.required(rawReason);
         Instant now = clock.instant();
         file.decide(to, actor.userId(), now, reason);
         record(file, from, to, actor.userId(), reason, now);
         files.saveAndFlush(file);
-        return file;
     }
 
     // ---------------------------------------------------------------- lectures publiques
@@ -259,7 +413,14 @@ class KycServiceImpl implements KycService, KycQueries, KycStatusProvider {
     @Override
     @Transactional(readOnly = true)
     public boolean isValidated(UUID userId) {
-        return files.existsByUserIdAndStatus(userId, KycStatus.VALIDATED);
+        return files.existsByUserIdAndStatusAndIdExpiryDateAfter(userId, KycStatus.VALIDATED,
+                BusinessTime.today(clock));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean isExpired(UUID userId) {
+        return files.findByUserId(userId).filter(f -> f.isExpired(BusinessTime.today(clock))).isPresent();
     }
 
     @Override
@@ -319,8 +480,8 @@ class KycServiceImpl implements KycService, KycQueries, KycStatusProvider {
         return files.findById(id).orElseThrow(() -> ApiException.notFound("Dossier KYC introuvable."));
     }
 
-    private KycFile createDraft(Actor actor, Instant now) {
-        KycFile file = files.saveAndFlush(new KycFile(actor.userId()));
+    private KycFile createDraft(UUID userId, Actor actor, Instant now) {
+        KycFile file = files.saveAndFlush(new KycFile(userId));
         record(file, null, KycStatus.DRAFT, actor.userId(), null, now);
         return file;
     }
@@ -387,7 +548,8 @@ class KycServiceImpl implements KycService, KycQueries, KycStatusProvider {
                 addressLine, city, idNumber, d.idIssueDate(), d.idExpiryDate());
     }
 
-    private List<FieldIssue> completenessIssues(KycFile f) {
+    /** Au guichet, l'agent voit le client : e-mail et adresse ne sont pas exigés. */
+    private List<FieldIssue> completenessIssues(KycFile f, boolean counter) {
         List<FieldIssue> issues = new ArrayList<>();
         Map<String, Object> required = new LinkedHashMap<>();
         required.put("lastName", f.getLastName());
@@ -396,9 +558,11 @@ class KycServiceImpl implements KycService, KycQueries, KycStatusProvider {
         required.put("nationality", f.getNationality());
         required.put("residenceCountry", f.getResidenceCountry());
         required.put("phone", f.getPhone());
-        required.put("email", f.getEmail());
-        required.put("addressLine", f.getAddressLine());
-        required.put("city", f.getCity());
+        if (!counter) {
+            required.put("email", f.getEmail());
+            required.put("addressLine", f.getAddressLine());
+            required.put("city", f.getCity());
+        }
         required.put("idNumber", f.getIdNumber());
         required.put("idExpiryDate", f.getIdExpiryDate());
         required.forEach((field, value) -> {
@@ -435,7 +599,7 @@ class KycServiceImpl implements KycService, KycQueries, KycStatusProvider {
     private KycFileView emptyView() {
         return new KycFileView(null, STATUS_NOT_SUBMITTED, null, "INDIVIDUAL", null, null, null, null, null, null,
                 null, null, null, "CNI", null, null, null, List.of(), List.of(), requiredConsents(), List.of(), true,
-                null, null, null, null, null, null, List.of());
+                false, null, null, null, null, null, null, null, null, List.of());
     }
 
     private List<KycFileView.RequiredConsent> requiredConsents() {
@@ -461,6 +625,7 @@ class KycServiceImpl implements KycService, KycQueries, KycStatusProvider {
         List<KycFileView.Consent> consentViews = consents.findByKycFileIdOrderByAcceptedAtAsc(f.getId()).stream()
                 .map(c -> new KycFileView.Consent(c.getCode(), c.getTextVersion(), c.getAcceptedAt())).toList();
         List<KycStatusHistory> entries = history.findByKycFileIdOrderByIdAsc(f.getId());
+        // L'agent qui contrôle et l'auteur de la décision ont chacun leur entrée dans l'historique.
         Map<UUID, UserSummary> actors = staff
                 ? users.findAll(entries.stream().map(KycStatusHistory::getActorUserId).filter(java.util.Objects::nonNull)
                         .collect(Collectors.toSet()))
@@ -472,23 +637,35 @@ class KycServiceImpl implements KycService, KycQueries, KycStatusProvider {
                     h.getReason(), actor, staff ? h.getActorUserId() : null, who == null ? null : who.displayName(),
                     h.getCreatedAt());
         }).toList();
+        boolean expired = f.isExpired(BusinessTime.today(clock));
         KycFileView.Client client = null;
-        List<String> actions = List.of();
+        KycFileView.CounterCheck check = null;
+        List<String> actions;
         if (staff) {
             client = users.find(f.getUserId())
                     .map(u -> new KycFileView.Client(u.id(), u.displayName(), u.email(), u.phone()))
                     .orElse(new KycFileView.Client(f.getUserId(), null, null, null));
+            check = f.getCheckedAt() == null ? null
+                    : new KycFileView.CounterCheck(f.getCounterAgencyId(), f.getCounterAgencyLabel(), f.getCheckedBy(),
+                            displayName(actors, f.getCheckedBy()), f.getCheckedAt(), f.getCheckNote());
             actions = KycTransitions.allowedActions(f.getStatus(), Role.OPERATOR);
         } else {
-            actions = KycTransitions.allowedActions(f.getStatus(), Role.CLIENT);
+            actions = expired ? List.of(KycAction.EDIT.name())
+                    : KycTransitions.allowedActions(f.getStatus(), Role.CLIENT);
         }
-        boolean editable = KycTransitions.allowed(f.getStatus(), KycAction.EDIT, Role.CLIENT);
+        boolean editable = expired || KycTransitions.allowed(f.getStatus(), KycAction.EDIT, Role.CLIENT);
         return new KycFileView(f.getId(), f.getStatus().name(), f.getStatusReason(), f.getProfileType(),
                 f.getLastName(), f.getFirstNames(), f.getBirthDate(), f.getNationality(), f.getResidenceCountry(),
                 f.getPhone(), f.getEmail(), f.getAddressLine(), f.getCity(), f.getIdType(), f.getIdNumber(),
                 f.getIdIssueDate(), f.getIdExpiryDate(), documentViews, consentViews, requiredConsents(), historyViews,
-                editable, f.getSubmittedAt(), f.getDecidedAt(), f.getCreatedAt(), f.getUpdatedAt(), f.getVersion(),
+                editable, expired, f.getSubmittedAt(), f.getDecidedAt(), displayName(actors, f.getDecidedBy()), check,
+                f.getCreatedAt(), f.getUpdatedAt(), f.getVersion(),
                 client, actions);
+    }
+
+    /** Vide côté client, qui ne voit jamais le nom de l'opérateur. */
+    private static String displayName(Map<UUID, UserSummary> people, UUID userId) {
+        return userId == null || !people.containsKey(userId) ? null : people.get(userId).displayName();
     }
 
     private static String name(KycStatus status) {

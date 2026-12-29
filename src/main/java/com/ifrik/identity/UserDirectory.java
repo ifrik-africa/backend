@@ -24,4 +24,10 @@ public interface UserDirectory {
 
     /** Crée un compte ; refuse un e-mail ou un téléphone déjà utilisé. */
     UserSummary createUser(NewUser newUser);
+
+    /** Fiche d'un client créé au guichet, sans compte en ligne ni passage par Keycloak. Le téléphone reste unique. */
+    UserSummary createCounterClient(String phone, String displayName, UUID createdBy);
+
+    /** Corrige le nom d'un client créé au guichet ; sans effet sur un compte en ligne, qui choisit le sien. */
+    UserSummary renameCounterClient(UUID id, String displayName);
 }

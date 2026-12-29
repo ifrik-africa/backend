@@ -2,6 +2,7 @@ package com.ifrik.transfer.internal;
 
 import com.ifrik.transfer.DepositProofStatus;
 import com.ifrik.transfer.TransferStatus;
+import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -9,6 +10,7 @@ import java.util.UUID;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
@@ -19,6 +21,10 @@ interface TransferRepository extends JpaRepository<Transfer, UUID>, JpaSpecifica
     Optional<Transfer> findBySenderUserIdAndIdempotencyKey(UUID senderUserId, String idempotencyKey);
 
     Optional<Transfer> findByReference(String reference);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select t from Transfer t where t.reference = ?1")
+    Optional<Transfer> lockByReference(String reference);
 
     /** Compte un essai de code de retrait ; renvoie 0 si le nombre maximal est atteint. */
     @Modifying
@@ -64,6 +70,8 @@ interface TransferLogRepository extends JpaRepository<TransferLogEntry, Long> {
             TransferLogEntry.Visibility visibility);
 
     List<TransferLogEntry> findByTransferIdAndTypeOrderByIdAsc(UUID transferId, TransferLogEntry.Type type);
+
+    long countByTransferIdAndType(UUID transferId, TransferLogEntry.Type type);
 
     @Query("select min(e.createdAt) from TransferLogEntry e where e.transferId = ?1 and e.toStatus = ?2")
     Instant firstReached(UUID transferId, TransferStatus status);

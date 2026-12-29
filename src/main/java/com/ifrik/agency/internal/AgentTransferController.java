@@ -2,7 +2,6 @@ package com.ifrik.agency.internal;
 
 import com.ifrik.agency.AgencyService;
 import com.ifrik.shared.Actor;
-import com.ifrik.shared.web.VersionRequest;
 import com.ifrik.transfer.AgencyTransferView;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -29,6 +28,9 @@ class AgentTransferController {
         this.agencies = agencies;
     }
 
+    record CashInBody(@NotNull Long version, @NotNull Long receivedXaf) {
+    }
+
     record CashOutBody(@NotNull Long version, @NotBlank @Size(max = 20) String pickupCode) {
     }
 
@@ -39,9 +41,9 @@ class AgentTransferController {
     }
 
     @PostMapping("/{reference}/cash-in")
-    @Operation(summary = "Dépôt : espèces encaissées (total avec frais), UV débités, dépôt confirmé")
-    AgencyTransferView cashIn(Actor actor, @PathVariable String reference, @Valid @RequestBody VersionRequest body) {
-        return agencies.cashIn(actor, reference, body.version());
+    @Operation(summary = "Agence habilitée : confirmer le montant réellement reçu (total avec frais) ; UV débités, dépôt confirmé")
+    AgencyTransferView cashIn(Actor actor, @PathVariable String reference, @Valid @RequestBody CashInBody body) {
+        return agencies.cashIn(actor, reference, body.version(), body.receivedXaf());
     }
 
     @PostMapping("/{reference}/cash-out")

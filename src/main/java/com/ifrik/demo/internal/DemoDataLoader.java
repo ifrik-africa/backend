@@ -1,5 +1,6 @@
 package com.ifrik.demo.internal;
 
+import com.ifrik.agency.AgencyPermission;
 import com.ifrik.agency.AgencyService;
 import com.ifrik.agency.AgencyView;
 import com.ifrik.agency.NewAgency;
@@ -36,6 +37,7 @@ import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -172,6 +174,7 @@ class DemoDataLoader {
             agencies.approve(operator, request.id(), request.version());
             AgencyView agent = agencies.createAgent(partnerActor, newAgency("Agent " + p.agentCity() + " (démo)",
                     p.agentCity(), p.agentEmail(), p.agentPhone()));
+            agent = agencies.setPermissions(admin, agent.id(), Set.of(AgencyPermission.CASH_COLLECTION), agent.version());
             agencies.supply(partnerActor, agent.id(), 2_000_000L, "ESPECES-DEMO", "demo-" + p.country());
             agentCm = new Actor(agent.managerUserId(), Role.AGENT);
         }
@@ -252,7 +255,7 @@ class DemoDataLoader {
     private TransferView createTransfer(Actor client, String origin, String destination, long amount,
             NewTransfer.Beneficiary beneficiary) {
         Quote quote = transfers.quote(client, origin, destination, amount);
-        return transfers.create(client, new NewTransfer(origin, destination, amount, quote.totalXaf(), beneficiary),
+        return transfers.create(client, new NewTransfer(origin, destination, amount, quote.totalXaf(), null, beneficiary),
                 null).value();
     }
 

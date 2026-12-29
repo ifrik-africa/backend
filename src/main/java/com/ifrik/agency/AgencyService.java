@@ -5,6 +5,7 @@ import com.ifrik.shared.Actor;
 import com.ifrik.shared.PageResponse;
 import com.ifrik.transfer.AgencyTransferView;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.data.domain.Pageable;
 
@@ -55,7 +56,8 @@ public interface AgencyService {
 
     AgencyTransferView findTransfer(Actor actor, String reference);
 
-    AgencyTransferView cashIn(Actor actor, String reference, Long version);
+    /** Réservé aux agents habilités (CASH_COLLECTION). {@code receivedXaf} : espèces réellement comptées. */
+    AgencyTransferView cashIn(Actor actor, String reference, Long version, Long receivedXaf);
 
     AgencyTransferView cashOut(Actor actor, String reference, Long version, String pickupCode);
 
@@ -71,6 +73,9 @@ public interface AgencyService {
     AgencyView createSuperPartner(Actor actor, String country, NewAgency superPartner);
 
     AgencyView setSuperPartnerStatus(Actor actor, UUID superPartnerId, AgencyStatus status, Long version);
+
+    /** Remplace les habilitations d'un super partenaire ou d'un agent (admin). */
+    AgencyView setPermissions(Actor actor, UUID agencyId, Set<AgencyPermission> permissions, Long version);
 
     /** Vend des UV à un super partenaire, contre un versement déjà reçu et contrôlé. */
     AgencyView issue(Actor actor, UUID superPartnerId, Long amountXaf, String paymentReference, String idempotencyKey);

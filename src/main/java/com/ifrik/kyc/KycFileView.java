@@ -8,7 +8,8 @@ import java.util.UUID;
 /**
  * Dossier KYC. Côté client : pièces actives, historique avec l'auteur montré comme « YOU » ou « IFRIK ».
  * Côté opérateur : en plus le compte du client, toutes les pièces (y compris remplacées), l'auteur réel de chaque
- * entrée et les actions possibles.
+ * entrée, l'auteur de la décision, le contrôle fait au guichet et les actions possibles. {@code expired} : dossier
+ * validé dont la pièce a expiré ; il redevient modifiable pour être mis à jour.
  */
 public record KycFileView(
         UUID id,
@@ -33,8 +34,11 @@ public record KycFileView(
         List<RequiredConsent> requiredConsents,
         List<HistoryEntry> history,
         boolean editable,
+        boolean expired,
         Instant submittedAt,
         Instant decidedAt,
+        String decidedByName,
+        CounterCheck counterCheck,
         Instant createdAt,
         Instant updatedAt,
         Long version,
@@ -54,6 +58,11 @@ public record KycFileView(
     /** {@code actor} vaut YOU ou IFRIK ; {@code actorUserId} et {@code actorName} ne sont remplis que pour le back-office. */
     public record HistoryEntry(long id, String fromStatus, String toStatus, String reason, String actor,
             UUID actorUserId, String actorName, Instant createdAt) {
+    }
+
+    /** Contrôle d'identité consigné par l'agent ; vide si le client a fait son dossier en ligne. */
+    public record CounterCheck(UUID agencyId, String agencyLabel, UUID checkedByUserId, String checkedByName,
+            Instant checkedAt, String note) {
     }
 
     public record Client(UUID userId, String displayName, String email, String phone) {

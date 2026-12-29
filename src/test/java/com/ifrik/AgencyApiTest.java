@@ -209,12 +209,14 @@ class AgencyApiTest extends IntegrationTest {
         assertThat(deposit.get("beneficiaryFullName").isNull()).isTrue();
 
         // Un super partenaire ne sert pas de client. Un agent sans UV ne fait bouger ni le statut ni les soldes.
-        api.post(path + "/cash-in", partner.token(), version(deposit), 403);
+        api.post(path + "/cash-in", partner.token(), received(deposit, 101_500), 403);
         Desk poor = agent(partner, 5);
-        assertCode(api.post(path + "/cash-in", poor.token(), version(deposit), 422), "INSUFFICIENT_UV");
-        assertThat(api.post(path + "/cash-in", agent.token(), version(deposit), 200).get("status").asString())
+        allowCashCollection(poor);
+        allowCashCollection(agent);
+        assertCode(api.post(path + "/cash-in", poor.token(), received(deposit, 101_500), 422), "INSUFFICIENT_UV");
+        assertThat(api.post(path + "/cash-in", agent.token(), received(deposit, 101_500), 200).get("status").asString())
                 .isEqualTo("DEPOSIT_CONFIRMED");
-        api.post(path + "/cash-in", agent.token(), version(deposit), 409);
+        api.post(path + "/cash-in", agent.token(), received(deposit, 101_500), 409);
         assertThat(balance(agent)).isEqualTo(98_500);
 
         JsonNode mine = api.get("/transfers/" + transfer.get("id").asString(), client.accessToken(), 200);
@@ -255,7 +257,8 @@ class AgencyApiTest extends IntegrationTest {
         Session client = api.validatedClient("TD", operator);
         JsonNode transfer = cashPickupTransfer(client, 100_000);
         String path = "/agent/transfers/" + transfer.get("reference").asString();
-        api.post(path + "/cash-in", agent.token(), version(transfer), 200);
+        allowCashCollection(agent);
+        api.post(path + "/cash-in", agent.token(), received(transfer, 101_500), 200);
         JsonNode mine = api.get("/transfers/" + transfer.get("id").asString(), client.accessToken(), 200);
         String code = mine.get("pickupCode").asString();
         api.staffAction(operator, mine, "start-processing", null, 200);
@@ -327,6 +330,15 @@ class AgencyApiTest extends IntegrationTest {
 
     private long commission(Desk desk) {
         return api.get("/agency/me", desk.token(), 200).get("commissionBalanceXaf").asLong();
+    }
+
+    private void allowCashCollection(Desk desk) {
+        api.put("/admin/agencies/" + desk.id() + "/permissions", admin.accessToken(),
+                Map.of("permissions", List.of("CASH_COLLECTION"), "version", 0), 200);
+    }
+
+    private static Map<String, Object> received(JsonNode transfer, long amount) {
+        return Map.of("version", transfer.get("version").asLong(), "receivedXaf", amount);
     }
 
     private static Map<String, Object> cashOut(JsonNode transfer, String code) {

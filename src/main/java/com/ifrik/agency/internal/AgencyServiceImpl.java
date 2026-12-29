@@ -1,5 +1,6 @@
 package com.ifrik.agency.internal;
 
+import com.ifrik.agency.AgencyPermission;
 import com.ifrik.agency.AgencyService;
 import com.ifrik.agency.AgencyStatus;
 import com.ifrik.agency.AgencyType;
@@ -37,6 +38,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -214,9 +216,13 @@ class AgencyServiceImpl implements AgencyService {
 
     @Override
     @Transactional
-    public AgencyTransferView cashIn(Actor actor, String reference, Long version) {
+    public AgencyTransferView cashIn(Actor actor, String reference, Long version, Long receivedXaf) {
         AgentDesk.Desk desk = network.mine(actor);
-        AgencyTransferView t = transfers.cashIn(transferDesk(actor, desk), reference, version);
+        if (!network.load(desk.agencyId()).getPermissions().contains(AgencyPermission.CASH_COLLECTION)) {
+            throw new ApiException(ErrorCode.AGENCY_NOT_AUTHORIZED,
+                    "IFRIK n'a pas habilité votre agence à encaisser des transferts.");
+        }
+        AgencyTransferView t = transfers.cashIn(transferDesk(actor, desk), reference, version, receivedXaf);
         network.post(desk, actor.userId(), null, null, List.of(new Entry(UvOperationType.CASH_IN,
                 Account.floatOf(desk.agencyId()), Account.ISSUER, t.cashXaf(), t.id(), t.reference())));
         return t;
@@ -236,7 +242,7 @@ class AgencyServiceImpl implements AgencyService {
     }
 
     private static AgencyTransfers.Desk transferDesk(Actor actor, AgentDesk.Desk desk) {
-        return new AgencyTransfers.Desk(actor, desk.country(), desk.name());
+        return new AgencyTransfers.Desk(actor, desk.agencyId(), desk.country(), desk.name());
     }
 
     // ---------------------------------------------------------------- IFRIK
@@ -281,6 +287,20 @@ class AgencyServiceImpl implements AgencyService {
     public AgencyView setSuperPartnerStatus(Actor actor, UUID superPartnerId, AgencyStatus status, Long version) {
         requireRole(actor.role() == Role.ADMIN);
         return setStatus(loadSuperPartner(superPartnerId), status, version);
+    }
+
+    @Override
+    @Transactional
+    public AgencyView setPermissions(Actor actor, UUID agencyId, Set<AgencyPermission> permissions, Long version) {
+        requireRole(actor.role() == Role.ADMIN);
+        Agency agency = network.load(agencyId);
+        Versions.check(version, agency.getVersion());
+        if (!permissions.stream().allMatch(p -> p.isFor(agency.getType()))) {
+            throw ApiException.validation("permissions", "KYC_APPROVAL est réservée aux super partenaires, "
+                    + "CASH_COLLECTION aux agents.");
+        }
+        agency.setPermissions(permissions);
+        return view(agencies.saveAndFlush(agency));
     }
 
     @Override
@@ -429,7 +449,7 @@ class AgencyServiceImpl implements AgencyService {
         Map<UUID, UserSummary> managers = users.findAll(list.stream().map(Agency::getManagerUserId).toList());
         return list.stream().map(a -> new AgencyView(a.getId(), a.getCode(), a.getName(), a.getType(),
                 a.getSuperPartnerId(), a.getManagerUserId(), managers.get(a.getManagerUserId()).displayName(),
-                a.getCountry(), a.getCity(), a.getAddress(), a.getStatus(), balances.get(a.getId()),
+                a.getCountry(), a.getCity(), a.getAddress(), a.getStatus(), a.getPermissions(), balances.get(a.getId()),
                 commissions.get(a.getId()), a.getLowBalanceThresholdXaf(), a.getCreatedAt(), a.getVersion())).toList();
     }
 

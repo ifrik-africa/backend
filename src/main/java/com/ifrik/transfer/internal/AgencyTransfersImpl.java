@@ -51,13 +51,21 @@ class AgencyTransfersImpl implements AgencyTransfers, WalletTransfers {
 
     @Override
     @Transactional
-    public AgencyTransferView cashIn(Desk desk, String reference, Long version) {
+    public AgencyTransferView cashIn(Desk desk, String reference, Long version, Long receivedXaf) {
         Transfer t = load(reference);
         if (!t.getOriginCountry().equals(desk.country())) {
             throw notFound();
         }
+        Versions.check(version, t.getVersion());
+        TransferTransitions.next(t.getStatus(), TransferAction.AGENCY_CASH_IN, desk.actor().role());
+        if (receivedXaf == null || receivedXaf != t.getTotalXaf()) {
+            throw new ApiException(ErrorCode.RECEIVED_AMOUNT_MISMATCH,
+                    "Le montant reçu doit être exactement " + t.getTotalXaf() + " XAF, frais compris.")
+                    .with("expectedXaf", t.getTotalXaf());
+        }
+        t.markCollected(desk.agencyId(), receivedXaf);
         Instant now = move(desk.actor(), t, version, TransferAction.AGENCY_CASH_IN,
-                "Dépôt en espèces à l'agence " + desk.label());
+                "Dépôt en espèces à l'agence " + desk.label() + " : " + receivedXaf + " XAF reçus");
         events.publishEvent(new TransferEvents.DepositConfirmed(UUID.randomUUID(), t.getId(), t.getReference(),
                 t.getSenderUserId(), now));
         return view(t, Operation.CASH_IN);

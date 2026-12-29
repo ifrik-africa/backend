@@ -26,7 +26,8 @@ class TransferLogEntry {
         PROOF_SUBMITTED,
         PROOF_ACCEPTED,
         PROOF_REFUSED,
-        NOTE
+        NOTE,
+        FORM_PRINTED
     }
 
     enum Visibility {

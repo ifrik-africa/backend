@@ -5,7 +5,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
-/** Vide le réseau, après les portefeuilles et avant les comptes. */
+/** Vide le réseau, après les portefeuilles, transferts et dossiers KYC qui le citent, et avant les comptes. */
 @Component
 @Profile("demo")
 class AgencyDemoReset implements DemoResettable {
@@ -18,7 +18,7 @@ class AgencyDemoReset implements DemoResettable {
 
     @Override
     public int demoResetOrder() {
-        return 15;
+        return 35;
     }
 
     @Override

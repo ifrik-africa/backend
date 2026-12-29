@@ -103,6 +103,9 @@ class WalletServiceImpl implements WalletService {
     @Transactional
     public WalletView activate(Actor client, String pin) {
         requireRole(client, Role.CLIENT);
+        if (kyc.isExpired(client.userId())) {
+            throw new ApiException(ErrorCode.KYC_EXPIRED);
+        }
         if (!kyc.isValidated(client.userId())) {
             throw new ApiException(ErrorCode.KYC_NOT_VALIDATED,
                     "Finalisez la vérification de votre identité pour ouvrir un portefeuille.");
