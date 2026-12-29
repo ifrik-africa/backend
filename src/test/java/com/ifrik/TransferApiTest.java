@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.ifrik.collection.CollectionAdmin;
 import com.ifrik.collection.CollectionCatalog;
 import com.ifrik.collection.CorridorView;
+import com.ifrik.shared.BusinessTime;
 import com.ifrik.shared.Role;
 import com.ifrik.support.Api;
 import com.ifrik.support.Api.Session;
@@ -292,14 +293,17 @@ class TransferApiTest extends IntegrationTest {
         String version = transfer.get("version").asString();
 
         JsonNode future = api.upload(path, client.accessToken(), Map.of("version", version, "depositDate",
-                LocalDate.now().plusDays(2).toString()), Api.specimen("bordereau-depot.png"), "b.png", Map.of(), 400);
+                LocalDate.now(BusinessTime.ZONE).plusDays(2).toString()), Api.specimen("bordereau-depot.png"), "b.png",
+                Map.of(), 400);
         assertThat(Api.texts(future.get("errors"), "field")).containsExactly("depositDate");
-        api.upload(path, client.accessToken(), Map.of("version", version, "depositDate", LocalDate.now().toString()),
-                "texte simple, pas un justificatif".getBytes(), "faux.pdf", Map.of(), 415);
+        api.upload(path, client.accessToken(), Map.of("version", version, "depositDate",
+                        LocalDate.now(BusinessTime.ZONE).toString()), "texte simple, pas un justificatif".getBytes(),
+                "faux.pdf", Map.of(), 415);
         assertThat(database.count("select count(*) from stored_file where purpose = 'DEPOSIT_PROOF'")).isZero();
 
         String key = UUID.randomUUID().toString();
-        Map<String, String> params = Map.of("version", version, "depositDate", LocalDate.now().toString());
+        Map<String, String> params = Map.of("version", version, "depositDate",
+                LocalDate.now(BusinessTime.ZONE).toString());
         api.upload(path, client.accessToken(), params, Api.specimen("bordereau-depot.png"), "b.png",
                 Map.of("Idempotency-Key", key), 201);
         JsonNode replay = api.upload(path, client.accessToken(), params, Api.specimen("bordereau-depot.png"), "b.png",
